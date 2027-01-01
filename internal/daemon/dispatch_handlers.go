@@ -120,7 +120,8 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		if err != nil || binding.State != "active" || binding.WorkspaceID != o.WorkspaceID || binding.DBIncarnation != o.Incarnation || binding.ScopeGeneration != o.ScopeGeneration {
 			return nil, session.ErrBotAuthority
 		}
-		return hostapi.WorkOrderV2{BotID: b.id, OrderID: o.ID, State: o.State, Digest: o.Digest, Revision: o.Revision, ConfigDigest: o.ConfigDigest, WorkspaceID: o.WorkspaceID, Incarnation: o.Incarnation, GrantRevision: o.GrantRevision, Spec: host.WorkOrderViewV2(o.Spec)}, nil
+		return hostapi.WorkOrderV2{BotID: b.id, OrderID: o.ID, State: o.State, Digest: o.Digest, Revision: o.Revision, ConfigDigest: o.ConfigDigest, WorkspaceID: o.WorkspaceID, Incarnation: o.Incarnation, GrantRevision: o.GrantRevision, Spec: host.WorkOrderViewV2(o.Spec),
+			BaselineAcceptance: (*hostapi.BaselineAcceptance)(o.BaselineReview()), NoBusinessAcceptanceCriterion: o.NoBusinessAcceptanceCriterion()}, nil
 	case *hostapi.DispatchQueryV2:
 		j, err := s.Dispatch(ctx, r.DispatchID)
 		if err != nil {
@@ -298,6 +299,54 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 					return nil, session.ErrBotConflict
 				}
 				cmd.ConfigDigest = a.ConfigDigest
+				if cmd.Action == "prepareOrder" && spec.Candidate != nil && len(spec.Candidate.AcceptanceChecks) != 0 {
+					goal, err := b.visibleGoal(ctx, c, spec.GoalID)
+					if err != nil {
+						return nil, err
+					}
+					if !spec.Candidate.MatchesGoal(goal.Acceptance.Candidate) || goal.BindingID != "" && goal.BindingID != binding.ID {
+						return nil, session.ErrBotConflict
+					}
+					baseline, err := s.CachedBaselineAcceptance(ctx, cmd, binding)
+					if err != nil {
+						return nil, err
+					}
+					if baseline == nil {
+						generation, changed, err := c.Gate.CaptureWatch(method.Capability)
+						if err != nil || generation != ctx.Value(botGenerationKey{}).(uint64) {
+							return nil, session.ErrBotAuthority
+						}
+						// Hold only the workspace lifetime across untrusted commands. Re-admit
+						// the Home write under the original authority and binding afterward.
+						release()
+						baseline = b.observeBaseline(ctx, ref, changed, spec)
+						commit, err := c.Gate.HoldGeneration(ctx, method.Capability, generation, caps...)
+						if err != nil {
+							return nil, err
+						}
+						defer commit()
+						if b.engine == nil || b.engine.BotStore() != s || b.state != "ready" || b.authority.ClientID != c.ClientID || b.authority.Revision != cmd.AuthorityRevision {
+							return nil, session.ErrBotAuthority
+						}
+						current, ok := b.currentIssuer()
+						if !ok || !m.daemon.clients.snapshotCurrent() || !b.sameProfile() || !slices.Equal(current.Grants, issuer.Grants) {
+							return nil, session.ErrBotAuthority
+						}
+						now, err := b.binding(ctx, c, binding.ID)
+						if err != nil || now.State != "active" || b.bindingReason(now, current) != "" || now.WorkspaceID != binding.WorkspaceID || now.DBIncarnation != binding.DBIncarnation || now.ScopeGeneration != binding.ScopeGeneration {
+							return nil, session.ErrBotAuthority
+						}
+						select {
+						case <-ref.revoked:
+							return nil, session.ErrBotAuthority
+						default:
+						}
+						if _, err := b.visibleGoal(ctx, c, spec.GoalID); err != nil {
+							return nil, err
+						}
+					}
+					cmd.Spec.BaselineAcceptance = baseline
+				}
 			}
 		}
 	}
@@ -329,11 +378,36 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	return dispatchResult(b.id, result), nil
 }
 
+// observeBaseline is advisory and cannot spend the order's verification budget.
+// Bound it like the harness probe, leaving time for the durable Prepare receipt.
+// Called and returned with b.mu held; no Home state is used while unlocked.
+func (b *managedBot) observeBaseline(ctx context.Context, ref *engineReference, changed <-chan struct{}, spec dispatch.Spec) *dispatch.BaselineAcceptance {
+	b.mu.Unlock()
+	defer b.mu.Lock()
+	until := time.UnixMilli(spec.Limits.DeadlineMS)
+	if d, ok := ctx.Deadline(); ok && d.Before(until) {
+		until = d
+	}
+	probe, cancel := context.WithTimeout(ctx, min(15*time.Second, time.Until(until)/2))
+	defer cancel()
+	go func() {
+		select {
+		case <-ref.revoked:
+		case <-changed:
+		case <-probe.Done():
+			return
+		}
+		cancel()
+	}()
+	return ref.entry.engine.DetermineBaselineAcceptance(probe, spec.Candidate)
+}
+
 func candidateResult(id, action string, r dispatch.Receipt) any {
 	if action == "start" {
 		return hostapi.DispatchReceiptV2(dispatchResult(id, r))
 	}
-	return hostapi.OrderReceiptV2{BotID: id, OrderID: r.OrderID, Revision: r.Revision, Digest: r.Digest, State: r.State}
+	return hostapi.OrderReceiptV2{BotID: id, OrderID: r.OrderID, Revision: r.Revision, Digest: r.Digest, State: r.State,
+		BaselineStatus: r.BaselineStatus, NoBusinessAcceptanceCriterion: r.NoBusinessAcceptanceCriterion}
 }
 func dispatchResult(botID string, r dispatch.Receipt) hostapi.DispatchResult {
 	return hostapi.DispatchResult{BotID: botID, OrderID: r.OrderID, DispatchID: r.DispatchID, InstructionID: r.InstructionID, State: r.State, Harness: r.Harness, Digest: r.Digest, Revision: r.Revision, ControlRevision: r.ControlRevision}

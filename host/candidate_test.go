@@ -17,7 +17,7 @@ func TestCandidateRejectsAmbiguousWire(t *testing.T) {
 	if err := decode(body); err != nil {
 		t.Fatal(err)
 	}
-	for from, to := range map[string]string{`"specVersion":2`: `"specVersion":3`, `"verifyMs":0`: `"verifyMs":0,"verify\u004ds":1`, `"maxWallMs":500`: `"maxWallMs":5e2`, `"candidate":`: `"unknown":true,"candidate":`, `"lcx"`: `"omp"`, `"report_keys"`: `"checks"`} {
+	for from, to := range map[string]string{`"specVersion":2`: `"specVersion":3`, `"verifyMs":0`: `"verifyMs":0,"verify\u004ds":1`, `"maxWallMs":500`: `"maxWallMs":5e2`, `"candidate":`: `"unknown":true,"candidate":`, `"objective":`: `"baselineAcceptance":{"status":"not_green"},"objective":`, `"lcx"`: `"omp"`, `"report_keys"`: `"checks"`} {
 		if err := decode(strings.Replace(body, from, to, 1)); err == nil {
 			t.Fatalf("accepted %s", to)
 		}

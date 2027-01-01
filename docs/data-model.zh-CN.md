@@ -26,9 +26,9 @@ $$
 T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
 $$
 
-`evaluator.CandidateVerification.VerifyCandidate` 把新鲜的 Guard 和 Acceptance 证据绑定到 $C$。`session.Store.IssueCandidate` 同时持久化 `verified` 与 `candidate_pin/issuing`。`RunSupervisor.ReconcileDispatch` 核验原始已完成 Run 与直接引用，仅在当前仍获授权时才可补建缺失引用。异值或符号引用保持原样，以 `blocked/outcome_unknown` 和实际用量结算。`session.Store.RecordDispatchResult` 同事务写入 `pinned`、确认和成功回执。恢复不重启 Worker。
+`session.Store.CachedBaselineAcceptance` 从同一 Goal、同一绑定下受工单摘要保护的 `bot_work_orders.spec` 读取判定。仅当基线 OID、Acceptance 检查集摘要、审批代次全部相同时才复用。结论缺失或过期视为 `unknown`，不等于 `not_green`。`evaluator.CandidateVerification.VerifyCandidate` 把本次 Guard 和已配置的 Acceptance 证据绑定到 $C$。`session.Store.IssueCandidate` 同时持久化 `verified` 与 `candidate_pin/issuing`。`RunSupervisor.ReconcileDispatch` 核验原始已完成 Run 与直接引用，仅在当前仍获授权时才可补建缺失引用。异值或符号引用保持原样，以 `blocked/outcome_unknown` 和实际用量结算。`session.Store.RecordDispatchResult` 同事务写入 `pinned`、确认和成功回执。恢复不重启 Worker。
 
-`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。基线和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
+`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。Guard 预检和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
 
 $$
 V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad

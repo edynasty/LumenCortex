@@ -61,24 +61,46 @@ func (e *Engine) ResolveCandidate(ctx context.Context, p dispatch.Spec) (dispatc
 func matchesPin(pin dispatch.PinnedCheck, s evaluator.Spec) bool {
 	return evaluator.Approved(s) && pin.SpecDigest == evaluator.SpecDigest(s) && pin.ApprovalEpoch == s.ApprovalEpoch && slices.Equal(pin.ReadOnlyDeps, s.ReadOnlyDeps)
 }
-func (e *Engine) verifyGroup(ctx context.Context, t dispatch.Ticket, base, subject string, pins []dispatch.PinnedCheck) (*dispatch.VerificationCertificate, error) {
+func (e *Engine) checkGroup(ctx context.Context, sessionID, base, subject string, pins []dispatch.PinnedCheck) (evaluator.CandidateVerification, []evaluator.Spec, error) {
 	all, before, _, err := e.approvedChecks(ctx)
 	if err != nil {
-		return nil, err
+		return evaluator.CandidateVerification{}, nil, err
 	}
 	checks := make([]evaluator.Spec, len(pins))
 	for i, p := range pins {
 		s, ok := findSpec(all, p.ID)
 		if !ok || !matchesPin(p, s) {
-			return nil, evaluator.ErrSpecUnapproved
+			return evaluator.CandidateVerification{}, nil, evaluator.ErrSpecUnapproved
 		}
 		checks[i] = s
 	}
-	verify := evaluator.CandidateVerification{Root: e.workspace, SessionID: t.Target.SessionID, SubjectOID: subject, BaseOID: base, Store: e.store,
+	verify := evaluator.CandidateVerification{Root: e.workspace, SessionID: sessionID, SubjectOID: subject, BaseOID: base, Store: e.store,
 		Unchanged: func(ctx context.Context) (bool, error) {
 			_, after, _, err := e.approvedChecks(ctx)
 			return err == nil && after.epoch == before.epoch && after.setDigest == before.setDigest, err
 		}}
+	return verify, checks, nil
+}
+
+// DetermineBaselineAcceptance is Prepare-only. It has no Target ticket, no
+// Worker session and no access to the dispatch verification clock.
+func (e *Engine) DetermineBaselineAcceptance(ctx context.Context, c *dispatch.Candidate) *dispatch.BaselineAcceptance {
+	b := c.BaselineKey()
+	if b == nil {
+		return nil
+	}
+	verify, checks, err := e.checkGroup(ctx, "", c.BaseOID, c.BaseOID, c.AcceptanceChecks)
+	if err == nil {
+		b.Status = verify.DetermineBaseline(ctx, checks)
+	}
+	return b
+}
+
+func (e *Engine) verifyGroup(ctx context.Context, t dispatch.Ticket, base, subject string, pins []dispatch.PinnedCheck) (*dispatch.VerificationCertificate, error) {
+	verify, checks, err := e.checkGroup(ctx, t.Target.SessionID, base, subject, pins)
+	if err != nil {
+		return nil, err
+	}
 	return verify.VerifyCandidate(ctx, checks)
 }
 
@@ -99,13 +121,8 @@ func (e *Engine) verifyDispatch(ctx context.Context, t dispatch.Ticket, o dispat
 	defer cancel()
 	guard, err := e.verifyGroup(verify, t, c.BaseOID, subject, c.GuardChecks)
 	var acceptance *dispatch.VerificationCertificate
-	if err == nil && guard.AllPassed(len(c.GuardChecks)) && (!pre || !c.AllowPrePassingAcceptance) {
+	if !pre && len(c.AcceptanceChecks) > 0 && err == nil && guard.AllPassed(len(c.GuardChecks)) {
 		acceptance, err = e.verifyGroup(verify, t, c.BaseOID, subject, c.AcceptanceChecks)
-		// Baseline Acceptance is a pre-passing detector, not a second Guard.
-		// An absent build output or a check-local error is not a green baseline.
-		if pre && err != nil && !errors.Is(err, evaluator.ErrSandboxUnavailable) && verify.Err() == nil {
-			acceptance, err = nil, nil
-		}
 	}
 	if stop := verificationStop(verify, t, err, ""); stop != "" {
 		return stop
@@ -129,9 +146,6 @@ func (e *Engine) verifyDispatch(ctx context.Context, t dispatch.Ticket, o dispat
 		return "guard_failed"
 	}
 	if pre {
-		if acceptance != nil && acceptance.AllPassed(len(c.AcceptanceChecks)) {
-			return "acceptance_prepassed"
-		}
 		return ""
 	}
 	ev.Certificate, ev.AcceptanceCertificate, ev.Verified = guard, acceptance, true

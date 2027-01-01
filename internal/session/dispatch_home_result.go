@@ -120,7 +120,7 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 			if reason == "" {
 				reason = "dispatch_" + outcome
 			}
-		case dispatchAcceptsGoal(g.Acceptance, e):
+		case dispatchAcceptsGoal(g.Acceptance, e, j.Order.BaselineAcceptance):
 			if err := updateOne(ctx, c, `UPDATE goal_episodes SET state='settled' WHERE episode_id=? AND state='active'`, []any{g.EpisodeID}); err != nil {
 				return err
 			}
@@ -166,12 +166,12 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 
 // Home cannot infer structured keys, delivery or a private final answer from
 // a Target hash. A different contract needs a fresh Home decision.
-func dispatchAcceptsGoal(a GoalAcceptance, e dispatch.Evidence) bool {
+func dispatchAcceptsGoal(a GoalAcceptance, e dispatch.Evidence, baseline *dispatch.BaselineAcceptance) bool {
 	if a.Candidate != nil {
 		if a.Candidate.Mode == "final_sha256" {
 			return e.Verified && a.FinalSHA256 != "" && e.FinalSHA256 == a.FinalSHA256
 		}
-		return e.Verified && a.Candidate.AcceptsGoal(e)
+		return e.Verified && a.Candidate.AcceptsGoal(e, baseline)
 	}
 	return len(a.RequiredKeys) == 0 && !a.Delivery && (!a.Verification || e.Verified) && (a.FinalSHA256 == "" || a.FinalSHA256 == e.FinalSHA256) && (a.Verification || a.FinalSHA256 != "")
 }

@@ -47,6 +47,44 @@ type IgnoreDecision struct {
 	Include bool   `json:"include"`
 }
 
+// BaselineAcceptance is an observation of the approved business checks on H0,
+// not a verification certificate. Only Prepare supplies it; the order digest
+// covers both the observation and the identity of the predicate it measured.
+type BaselineAcceptance struct {
+	Status         string `json:"status"`
+	BaseOID        string `json:"baseOid"`
+	CheckSetDigest string `json:"checkSetDigest"`
+	ApprovalEpoch  int64  `json:"approvalEpoch"`
+}
+
+const (
+	BaselineGreen    = "green"
+	BaselineNotGreen = "not_green"
+	BaselineUnknown  = "unknown"
+)
+
+func (c *Candidate) BaselineKey() *BaselineAcceptance {
+	if c == nil || c.Mode != "checks" || len(c.AcceptanceChecks) == 0 {
+		return nil
+	}
+	return &BaselineAcceptance{Status: BaselineUnknown, BaseOID: c.BaseOID,
+		CheckSetDigest: CheckSetDigest(c.AcceptanceChecks), ApprovalEpoch: c.AcceptanceChecks[0].ApprovalEpoch}
+}
+
+func (p Spec) NoBusinessAcceptanceCriterion() bool {
+	return p.Candidate != nil && p.Candidate.Mode == "checks" && len(p.Candidate.AcceptanceChecks) == 0
+}
+
+// A missing or stale measurement is never evidence that H0 failed a check.
+func (p Spec) BaselineReview() *BaselineAcceptance {
+	key := p.Candidate.BaselineKey()
+	b := p.BaselineAcceptance
+	if key != nil && b != nil && b.BaseOID == key.BaseOID && b.CheckSetDigest == key.CheckSetDigest && b.ApprovalEpoch == key.ApprovalEpoch && (b.Status == BaselineGreen || b.Status == BaselineNotGreen) {
+		key.Status = b.Status
+	}
+	return key
+}
+
 type VerificationCertificate struct {
 	SubjectOID     string `json:"subjectOid"`
 	TreeOID        string `json:"treeOid"`
@@ -81,6 +119,9 @@ func canonicalSet(in []string) []string {
 	return slices.Compact(out)
 }
 func sortedChecks(checks []PinnedCheck) []PinnedCheck {
+	if len(checks) == 0 {
+		return nil
+	}
 	out := slices.Clone(checks)
 	slices.SortFunc(out, func(a, b PinnedCheck) int { return strings.Compare(a.ID, b.ID) })
 	return out
@@ -201,7 +242,7 @@ func (c *Candidate) Valid(final string) bool {
 	}
 	switch c.Mode {
 	case "checks":
-		if final != "" || len(c.RequiredKeys) != 0 || len(c.GuardChecks) == 0 || len(c.AcceptanceChecks) == 0 {
+		if final != "" || len(c.RequiredKeys) != 0 || len(c.GuardChecks) == 0 || len(c.AllowedChecks) == 0 {
 			return false
 		}
 	case "report_keys", "final_sha256":
@@ -222,7 +263,7 @@ func (c *Candidate) Valid(final string) bool {
 	}
 	allowed := map[string]PinnedCheck{}
 	for group, set := range [][]PinnedCheck{c.AllowedChecks, c.GuardChecks, c.AcceptanceChecks} {
-		if len(set) == 0 || len(set) > 32 {
+		if len(set) > 32 {
 			return false
 		}
 		used := map[string]bool{}
@@ -278,7 +319,7 @@ func (c *Candidate) MatchesGoal(g *Candidate) bool {
 }
 func (p Spec) validAcceptance() bool {
 	if p.SpecVersion == 0 {
-		return p.Candidate == nil && p.Limits.VerifyMS == 0 && digestPattern.MatchString(p.FinalSHA256)
+		return p.Candidate == nil && p.BaselineAcceptance == nil && p.Limits.VerifyMS == 0 && digestPattern.MatchString(p.FinalSHA256)
 	}
 	if p.SpecVersion != 2 || p.Harness != Native || !p.Candidate.Valid(p.FinalSHA256) {
 		return false
@@ -323,14 +364,27 @@ func (p Spec) Accepts(e Evidence) bool {
 		return len(c.RequiredKeys) > 0 && e.MatchedKeyBitmap == Mask(len(c.RequiredKeys)) && e.Certificate == nil && e.AcceptanceCertificate == nil
 	case "checks":
 		g, a := e.Certificate, e.AcceptanceCertificate
-		return e.MatchedKeyBitmap == 0 && g.Matches(c.BaseOID, c.GuardChecks) && g.AllPassed(len(c.GuardChecks)) && a.Matches(c.BaseOID, c.AcceptanceChecks) && a.SubjectOID == g.SubjectOID && a.TreeOID == g.TreeOID && a.VerificationID != g.VerificationID
+		if e.MatchedKeyBitmap != 0 || !g.Matches(c.BaseOID, c.GuardChecks) || !g.AllPassed(len(c.GuardChecks)) {
+			return false
+		}
+		if len(c.AcceptanceChecks) == 0 {
+			return a == nil
+		}
+		return a.Matches(c.BaseOID, c.AcceptanceChecks) && a.SubjectOID == g.SubjectOID && a.TreeOID == g.TreeOID && a.VerificationID != g.VerificationID
 	}
 	return false
 }
-func (c *Candidate) AcceptsGoal(e Evidence) bool {
+func (c *Candidate) AcceptsGoal(e Evidence, baseline *BaselineAcceptance) bool {
 	switch c.Mode {
 	case "checks":
-		return e.AcceptanceCertificate.Matches(c.BaseOID, c.AcceptanceChecks) && e.AcceptanceCertificate.AllPassed(len(c.AcceptanceChecks))
+		a := e.AcceptanceCertificate
+		if !a.Matches(c.BaseOID, c.AcceptanceChecks) || !a.AllPassed(len(c.AcceptanceChecks)) {
+			return false
+		}
+		// Matches already bound this certificate to the Goal. Require the
+		// exact same baseline predicate, not merely a negative status bit.
+		return c.AllowPrePassingAcceptance || (baseline != nil && baseline.Status == BaselineNotGreen &&
+			baseline.BaseOID == a.BaseOID && baseline.CheckSetDigest == a.CheckSetDigest && baseline.ApprovalEpoch == a.ApprovalEpoch)
 	case "report_keys":
 		return e.MatchedKeyBitmap == Mask(len(c.RequiredKeys))
 	}

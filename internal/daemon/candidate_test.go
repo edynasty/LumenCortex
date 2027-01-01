@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -58,13 +60,13 @@ func candidateHome(t *testing.T, provider protocol.Provider) *dispatchFixture {
 }
 
 func TestDispatchCandidateNative(t *testing.T) {
-	for _, mode := range []string{"final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke"} {
+	for _, mode := range []string{"final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			p := &goalProvider{replies: []string{`{"result":"accepted"}`}}
 			var provider protocol.Provider = p
 			wantCalls := 1
-			if mode == "checks" {
+			if mode == "checks" || mode == "progress" {
 				provider = candidateWriter{p}
 				wantCalls = 3
 			}
@@ -93,7 +95,19 @@ func TestDispatchCandidateNative(t *testing.T) {
 			default:
 				c.Mode = "checks"
 				verify = 60000
-				if err := os.WriteFile(filepath.Join(f.path, config.FileName), []byte(`{"checks":{"green":{"kind":"test","command":"exit 0"},"red":{"kind":"test","command":"exit 1"}}}`), 0600); err != nil {
+				red := config.Check{Kind: "test", Command: "exit 1"}
+				switch mode {
+				case "progress":
+					red.Command = "test -s result.txt"
+				case "unknown_baseline":
+					red.Command = `if test "$(git rev-parse HEAD)" = ` + base + `; then sleep 8; fi`
+					red.TimeoutSeconds = 1
+				}
+				settings, err := json.Marshal(map[string]map[string]config.Check{"checks": {"green": {Kind: "test", Command: "exit 0"}, "red": red}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.path, config.FileName), settings, 0600); err != nil {
 					t.Fatal(err)
 				}
 				client, err := f.d.clients.Authenticate(f.token)
@@ -124,12 +138,16 @@ func TestDispatchCandidateNative(t *testing.T) {
 					if check.Spec.ID == "green" || mode == "baseline_red" {
 						c.GuardChecks = append(c.GuardChecks, pin)
 					}
-					if check.Spec.ID == "green" || mode == "partial_acceptance" {
+					business := "green"
+					if mode == "progress" || mode == "unknown_baseline" {
+						business = "red"
+					}
+					if mode != "guard_only" && (check.Spec.ID == business || mode == "partial_acceptance") {
 						c.AcceptanceChecks = append(c.AcceptanceChecks, pin)
 					}
 				}
 				c.AllowPrePassingAcceptance = mode == "checks"
-				if mode == "checks" {
+				if mode == "checks" || mode == "progress" {
 					c.Tools = []string{"run_pinned_checks", "write_file"}
 				}
 			}
@@ -153,7 +171,7 @@ func TestDispatchCandidateNative(t *testing.T) {
 			}
 			g := botRPC[hostapi.GoalResult](t, f.botFixture, hostapi.MethodGoalCreateV2, create, "create_v2")
 			spec := hostapi.WorkOrderSpecV2{SpecVersion: 2, GoalID: g.GoalID, BindingID: f.start.BindingID, Harness: "lcx", Activation: "ready_only", Objective: "return report", Candidate: c, FinalSHA256: final, Paths: []string{}, Limits: hostapi.DispatchLimitsV2{Requests: 2, WallMS: 30000, VerifyMS: verify, DeadlineMS: f.goal.Limits.DeadlineMS}}
-			if mode == "checks" {
+			if mode == "checks" || mode == "progress" {
 				spec.Paths = []string{"result.txt"}
 				spec.Limits.Requests = 4
 				// ADR-0019 checks tool room before the final model request.
@@ -166,6 +184,30 @@ func TestDispatchCandidateNative(t *testing.T) {
 			reread := botRPC[hostapi.WorkOrderV2](t, f.botFixture, hostapi.MethodDispatchWorkOrderV2, hostapi.OrderQueryV2{BotID: id, OrderID: o.OrderID}, "")
 			if reread.Digest != o.Digest || reread.Spec.Limits.VerifyMS != verify || reread.Spec.Objective != spec.Objective || !reflect.DeepEqual(reread.Spec.Candidate, c) {
 				t.Fatalf("incomplete approval: %+v", reread)
+			}
+			if c.Mode == "checks" {
+				// Read the actual approval material before Authorize, never a later evidence view.
+				if mode == "guard_only" {
+					if !o.NoBusinessAcceptanceCriterion || !reread.NoBusinessAcceptanceCriterion || reread.BaselineAcceptance != nil || o.BaselineStatus != "" {
+						t.Fatal("approval hides missing business criterion")
+					}
+				} else {
+					want := "green"
+					switch mode {
+					case "partial_acceptance", "progress":
+						want = "not_green"
+					case "unknown_baseline":
+						want = "unknown"
+					}
+					b := reread.BaselineAcceptance
+					expectedSet := dispatch.CheckSetDigest(host.DispatchSpecV2(spec).Candidate.AcceptanceChecks)
+					if b == nil || b.Status != want || o.BaselineStatus != want || o.NoBusinessAcceptanceCriterion || reread.NoBusinessAcceptanceCriterion || b.BaseOID != base || b.ApprovalEpoch != c.AcceptanceChecks[0].ApprovalEpoch || b.CheckSetDigest != expectedSet {
+						t.Errorf("approval before authorization: want %s for %s, got %+v", want, base, b)
+					}
+				}
+				if len(p.calls()) != 0 {
+					t.Fatal("preparation called provider")
+				}
 			}
 			cas := hostapi.OrderCASV2{BotID: id, OrderID: o.OrderID, ExpectedRevision: o.Revision, ExpectedDigest: o.Digest}
 			botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchAuthorizeV2, cas, "authorize_v2")
@@ -206,15 +248,16 @@ func TestDispatchCandidateNative(t *testing.T) {
 			q := hostapi.GoalQuery{BotID: id, GoalID: g.GoalID}
 			goal := botRPC[hostapi.GoalViewV2](t, f.botFixture, hostapi.MethodGoalGetV2, q, "")
 			budget := botRPC[hostapi.GoalBudgetViewV2](t, f.botFixture, hostapi.MethodGoalBudgetGetV2, q, "")
-			if (goal.State == "completed") != (mode != "partial_acceptance") || budget.Requests != int64(wantCalls) || budget.ActiveMS != ev.WallMS {
+			wantComplete := mode == "checks" || mode == "progress" || mode == "report_keys" || mode == "final_sha256"
+			if (goal.State == "completed") != wantComplete || budget.Requests != int64(wantCalls) || budget.ActiveMS != ev.WallMS {
 				t.Fatalf("goal: %+v receipt: %+v", goal, ev)
 			}
 			if c.Mode == "checks" {
-				if ev.Certificate == nil || ev.AcceptanceCertificate == nil || ev.VerifyMSUsed <= 0 || git("rev-parse", "refs/lcx/dispatch/"+job.ID) != ev.Certificate.SubjectOID || git("rev-parse", "HEAD") != base {
+				if ev.Certificate == nil || (ev.AcceptanceCertificate == nil) != (mode == "guard_only") || ev.VerifyMSUsed <= 0 || git("rev-parse", "refs/lcx/dispatch/"+job.ID) != ev.Certificate.SubjectOID || git("rev-parse", "HEAD") != base {
 					t.Fatal("missing candidate", ev)
 				}
 			}
-			if mode == "checks" && (git("show", ev.Certificate.SubjectOID+":result.txt") != "verified" || budget.Tools != 2 || !strings.Contains(p.calls()[2].Messages[len(p.calls()[2].Messages)-1].Content, "green")) {
+			if (mode == "checks" || mode == "progress") && (git("show", ev.Certificate.SubjectOID+":result.txt") != "verified" || budget.Tools != 2 || !strings.Contains(p.calls()[2].Messages[len(p.calls()[2].Messages)-1].Content, "green")) {
 				t.Fatal("feedback, billing or sealed file missing")
 			}
 			if again := botRPC[hostapi.GoalResult](t, f.botFixture, hostapi.MethodGoalCreateV2, create, "create_v2"); again != g {

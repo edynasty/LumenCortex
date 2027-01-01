@@ -54,77 +54,134 @@ type checkProof struct {
 	Passed                                         bool
 }
 
-func (c CandidateVerification) check(ctx context.Context, spec Spec, id string) (checkProof, string, error) {
-	var empty checkProof
+func (c CandidateVerification) withSubject(ctx context.Context, spec Spec, id string, run func(*Evaluator) error) (string, error) {
 	tmp, err := os.MkdirTemp("", "lcx-verify-")
 	if err != nil {
-		return empty, "", err
+		return "", err
 	}
 	defer os.RemoveAll(tmp)
 	base, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
-		return empty, "", err
+		return "", err
 	}
 	dir, scratch := filepath.Join(base, "subject"), filepath.Join(base, "scratch")
 	if err = os.Mkdir(scratch, 0700); err != nil {
-		return empty, "", err
+		return "", err
 	}
 	if err = repository.PrivateSubject(ctx, c.Root, dir, c.SubjectOID); err != nil {
-		return empty, "", err
+		return "", err
 	}
 	if err = verifySubject(ctx, dir, c.SubjectOID); err != nil {
-		return empty, "", err
+		return "", err
 	}
 	tree, err := repository.DispatchGit(ctx, dir, "rev-parse", "HEAD^{tree}").Output()
 	if err != nil {
-		return empty, "", err
+		return "", err
 	}
 	for _, d := range spec.ReadOnlyDeps {
 		if !dispatch.InScope(d.Mount, []string{"."}) || d.Mount == "." {
-			return empty, "", ErrSpecUnapproved
+			return "", ErrSpecUnapproved
 		}
 		dst := filepath.Join(dir, d.Mount)
 		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
-			return empty, "", ErrSpecUnapproved
+			return "", ErrSpecUnapproved
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-			return empty, "", err
+			return "", err
 		}
 		seen, err := dependency(ctx, c.Root, d.Mount, dst)
 		if err != nil || seen != d {
-			return empty, "", ErrSpecUnapproved
+			return "", ErrSpecUnapproved
 		}
 	}
 	sandbox, err := candidateSandbox(runtime.GOOS, dir, scratch, c.SubjectOID)
 	if err != nil {
-		return empty, "", err
+		return "", err
 	}
 	if err = sandbox.probe(ctx); err != nil {
-		return empty, "", err
+		return "", err
 	}
 	ev := Evaluator{Store: c.Store, SessionID: c.SessionID, Workspace: dir, WorktreeID: "candidate:" + id, sandbox: sandbox}
-	verdicts, err := ev.Decide(ctx, []Spec{spec}, id, c.Unchanged)
-	if err != nil {
-		return empty, "", err
-	}
-	if len(verdicts) != 1 {
-		return empty, "", ErrSpecUnapproved
-	}
-	v := verdicts[0]
-	r := v.Result
-	if !candidateVerdict(v, spec, sandbox.episode, ev.InRun(r.Seq)) {
-		return empty, "", ErrSpecUnapproved
+	if err := run(&ev); err != nil {
+		return "", err
 	}
 	for _, d := range spec.ReadOnlyDeps {
 		if err := os.RemoveAll(filepath.Join(dir, d.Mount)); err != nil {
-			return empty, "", err
+			return "", err
 		}
 	}
 	if err := verifySubject(ctx, dir, c.SubjectOID); err != nil {
-		return empty, "", err
+		return "", err
 	}
-	return checkProof{spec.ID, r.SpecDigest, r.EpisodeID, OpaqueFingerprint(r.Fingerprint), sandboxPolicy, r.Seq, v.Passed}, strings.TrimSpace(string(tree)), nil
+	return strings.TrimSpace(string(tree)), nil
 }
+
+func (c CandidateVerification) check(ctx context.Context, spec Spec, id string) (checkProof, string, error) {
+	var proof checkProof
+	tree, err := c.withSubject(ctx, spec, id, func(ev *Evaluator) error {
+		verdicts, err := ev.Decide(ctx, []Spec{spec}, id, c.Unchanged)
+		if err != nil {
+			return err
+		}
+		if len(verdicts) != 1 {
+			return ErrSpecUnapproved
+		}
+		v := verdicts[0]
+		r := v.Result
+		if !candidateVerdict(v, spec, ev.sandbox.episode, ev.InRun(r.Seq)) {
+			return ErrSpecUnapproved
+		}
+		proof = checkProof{spec.ID, r.SpecDigest, r.EpisodeID, OpaqueFingerprint(r.Fingerprint), sandboxPolicy, r.Seq, v.Passed}
+		return nil
+	})
+	return proof, tree, err
+}
+
+// DetermineBaseline never produces a certificate. Only a completed, approved
+// negative verdict proves that H0 was not already green. A timeout, changed
+// input, unavailable sandbox or interrupted execution is inconclusive.
+func (c CandidateVerification) DetermineBaseline(ctx context.Context, specs []Spec) string {
+	if len(specs) == 0 || c.SubjectOID != c.BaseOID || c.Unchanged == nil {
+		return dispatch.BaselineUnknown
+	}
+	status := dispatch.BaselineGreen
+	for _, spec := range specs {
+		if !Approved(spec) {
+			return dispatch.BaselineUnknown
+		}
+		_, err := c.withSubject(ctx, spec, "baseline", func(ev *Evaluator) error {
+			if ev.changedInput(spec) != "" {
+				return ErrSpecUnapproved
+			}
+			verdict, _, exit, err := ev.executeCheck(ctx, spec)
+			if err != nil {
+				return err
+			}
+			if ev.changedInput(spec) != "" || (exit != nil && *exit < 0) {
+				return ErrSpecUnapproved
+			}
+			switch verdict {
+			case StatusPassed:
+			case StatusFailed:
+				status = dispatch.BaselineNotGreen
+			default:
+				return ErrSpecUnapproved
+			}
+			return nil
+		})
+		if err != nil {
+			return dispatch.BaselineUnknown
+		}
+		if status == dispatch.BaselineNotGreen {
+			break
+		}
+	}
+	if same, err := c.Unchanged(ctx); err != nil || !same {
+		return dispatch.BaselineUnknown
+	}
+	return status
+}
+
 func (c CandidateVerification) VerifyCandidate(ctx context.Context, specs []Spec) (*dispatch.VerificationCertificate, error) {
 	if len(specs) == 0 || len(specs) > 32 || !dispatch.ValidOID(c.SubjectOID) || !dispatch.ValidOID(c.BaseOID) {
 		return nil, ErrSpecUnapproved

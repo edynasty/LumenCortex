@@ -8,6 +8,8 @@ Core 不应假定模型可以直接访问宿主资源；所有外部能力都必
 
 Slice A 已随 0051 实现。入口为 `goal.createV2`、`goal.getV2`、`goal.budget.getV2` 和 `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`。复读冻结工单后按修订号和摘要批准。执行要求执行意图；撤权要求派活控制权，不要求执行权。查看结果或回放回执不能启动 Worker。候选引用不代表可以发布或改动主检出。Slices B–E 仍为计划。
 
+`checks` 审批向 Owner 展示 `OrderReceiptV2.baselineStatus` 和 `WorkOrderV2.baselineAcceptance` 完整判定（`green`、`not_green` 或 `unknown`，附 `baseOid`、`checkSetDigest`、`approvalEpoch`）。这些是返回字段，不能由客户端自报。`noBusinessAcceptanceCriterion` 为真时改为明确提示**无业务验收判据**，此时没有基线判定，也没有 Acceptance 证书。
+
 ## 私有助手与对话（仅 daemon，Host 1.20）
 
 - `lcx bot soul get BOT` / `update BOT --file PATH --expect-digest DIGEST` 管理 `SOUL.md`（8 KiB）。`lcx bot skill list BOT`、`get BOT NAME`、`put BOT NAME --file PATH (--create | --expect-digest DIGEST)`、`delete BOT NAME --expect-digest DIGEST` 只管理 Home 内的 `skills/NAME/SKILL.md`（128 KiB）。`bot.soul.get/update` 与 `bot.skill.list/get/put/delete` 沿用 `bot.memory.read.v1` / `bot.memory.write.v1`。新建技能用显式空摘要；更新和删除必须匹配当前 SHA-256。内容是私有文本，不授予工具、脚本或工作区权限，后台不会替用户写入身份和记忆。

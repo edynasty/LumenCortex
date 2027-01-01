@@ -645,6 +645,29 @@
       ],
       "type": "object"
     },
+    "BaselineAcceptance": {
+      "properties": {
+        "approvalEpoch": {
+          "type": "integer"
+        },
+        "baseOid": {
+          "type": "string"
+        },
+        "checkSetDigest": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approvalEpoch",
+        "baseOid",
+        "checkSetDigest",
+        "status"
+      ],
+      "type": "object"
+    },
     "BotBindingListRequest": {
       "additionalProperties": false,
       "properties": {
@@ -11109,11 +11132,17 @@
     },
     "OrderReceiptV2": {
       "properties": {
+        "baselineStatus": {
+          "type": "string"
+        },
         "botId": {
           "type": "string"
         },
         "digest": {
           "type": "string"
+        },
+        "noBusinessAcceptanceCriterion": {
+          "type": "boolean"
         },
         "orderId": {
           "type": "string"
@@ -18614,6 +18643,9 @@
     },
     "WorkOrderV2": {
       "properties": {
+        "baselineAcceptance": {
+          "$ref": "#/$defs/BaselineAcceptance"
+        },
         "botId": {
           "type": "string"
         },
@@ -18628,6 +18660,9 @@
         },
         "incarnation": {
           "type": "string"
+        },
+        "noBusinessAcceptanceCriterion": {
+          "type": "boolean"
         },
         "orderId": {
           "type": "string"

@@ -109,24 +109,37 @@ type OrderQueryV2 struct {
 	OrderID string `json:"orderId"`
 }
 type DispatchQueryV2 DispatchGetRequest
+
+// BaselineAcceptance is server-observed approval material, never a request field.
+type BaselineAcceptance struct {
+	Status         string `json:"status"`
+	BaseOID        string `json:"baseOid"`
+	CheckSetDigest string `json:"checkSetDigest"`
+	ApprovalEpoch  int64  `json:"approvalEpoch"`
+}
+
 type WorkOrderV2 struct {
-	BotID         string          `json:"botId"`
-	OrderID       string          `json:"orderId"`
-	State         string          `json:"state"`
-	Revision      int64           `json:"revision"`
-	Digest        string          `json:"digest"`
-	ConfigDigest  string          `json:"configDigest"`
-	WorkspaceID   string          `json:"workspaceId"`
-	Incarnation   string          `json:"incarnation"`
-	GrantRevision int64           `json:"grantRevision"`
-	Spec          WorkOrderSpecV2 `json:"spec"`
+	BotID                         string              `json:"botId"`
+	OrderID                       string              `json:"orderId"`
+	State                         string              `json:"state"`
+	Revision                      int64               `json:"revision"`
+	Digest                        string              `json:"digest"`
+	ConfigDigest                  string              `json:"configDigest"`
+	WorkspaceID                   string              `json:"workspaceId"`
+	Incarnation                   string              `json:"incarnation"`
+	GrantRevision                 int64               `json:"grantRevision"`
+	Spec                          WorkOrderSpecV2     `json:"spec"`
+	BaselineAcceptance            *BaselineAcceptance `json:"baselineAcceptance,omitempty"`
+	NoBusinessAcceptanceCriterion bool                `json:"noBusinessAcceptanceCriterion,omitempty"`
 }
 type OrderReceiptV2 struct {
-	BotID    string `json:"botId"`
-	OrderID  string `json:"orderId"`
-	Revision int64  `json:"revision"`
-	Digest   string `json:"digest"`
-	State    string `json:"state"`
+	BotID                         string `json:"botId"`
+	OrderID                       string `json:"orderId"`
+	Revision                      int64  `json:"revision"`
+	Digest                        string `json:"digest"`
+	State                         string `json:"state"`
+	BaselineStatus                string `json:"baselineStatus,omitempty"`
+	NoBusinessAcceptanceCriterion bool   `json:"noBusinessAcceptanceCriterion,omitempty"`
 }
 type DispatchReceiptV2 DispatchResult
 type GoalCreateRequestV2 struct {

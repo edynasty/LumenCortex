@@ -29,6 +29,8 @@ func v2Order(t *testing.T) (*Store, Goal, dispatch.Command) {
 		t.Fatal(err)
 	}
 	cmd := dispatch.Command{ContractMinor: 21, BotID: g.BotID, AuthorityRevision: g.AuthorityRevision, Actor: "owner", Action: "prepareOrder", OperationID: "op", IntentDigest: "hmac-" + sha("a"), ConfigDigest: sha("c"), Spec: dispatch.Spec{SpecVersion: 2, GoalID: g.ID, BindingID: b.ID, Harness: "lcx", Activation: "ready_only", Objective: "private task", Candidate: c, Paths: []string{"src"}, Limits: dispatch.Limits{Requests: 3, Tools: 1, WallMS: 50000, VerifyMS: 60000, DeadlineMS: g.Limits.DeadlineMS}}}
+	cmd.Spec.BaselineAcceptance = c.BaselineKey()
+	cmd.Spec.BaselineAcceptance.Status = dispatch.BaselineNotGreen
 	r, err := s.DispatchCommand(ctx, cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +53,33 @@ func TestV2OrderApprovalAfterClientRestart(t *testing.T) {
 	o, err := s.DispatchOrder(ctx, cmd.OrderID)
 	if err != nil || !reflect.DeepEqual(o.Spec, cmd.Spec) || o.Digest != cmd.Digest || dispatch.OrderDigest(o) != cmd.Digest {
 		t.Fatal(o, err)
+	}
+	b := BotBinding{ID: o.BindingID, WorkspaceID: o.WorkspaceID, DBIncarnation: o.Incarnation, ScopeGeneration: o.ScopeGeneration}
+	cached, err := s.CachedBaselineAcceptance(ctx, cmd, b)
+	if err != nil || cached == nil || *cached != *cmd.Spec.BaselineAcceptance {
+		t.Fatalf("baseline lost across restart: %+v %v", cached, err)
+	}
+	cached.Status = dispatch.BaselineGreen
+	changed := o
+	changed.BaselineAcceptance = cached
+	if dispatch.OrderDigest(changed) == cmd.Digest {
+		t.Fatal("approval digest ignores baseline")
+	}
+	other := cmd
+	c := *cmd.Spec.Candidate
+	other.Spec.Candidate = &c
+	c.BaseOID = strings.Repeat("c", 40)
+	if hit, err := s.CachedBaselineAcceptance(ctx, other, b); err != nil || hit != nil {
+		t.Fatal("reused a different commit", hit, err)
+	}
+	c.BaseOID = o.Candidate.BaseOID
+	c.AcceptanceChecks = []dispatch.PinnedCheck{{ID: "unit", SpecDigest: sha("b"), ApprovalEpoch: 1}}
+	if hit, err := s.CachedBaselineAcceptance(ctx, other, b); err != nil || hit != nil {
+		t.Fatal("reused a different predicate", hit, err)
+	}
+	c.AcceptanceChecks[0].SpecDigest, c.AcceptanceChecks[0].ApprovalEpoch = sha("a"), 2
+	if hit, err := s.CachedBaselineAcceptance(ctx, other, b); err != nil || hit != nil {
+		t.Fatal("reused a different approval", hit, err)
 	}
 	cmd.Action = "authorize"
 	cmd.OperationID = "grant"
@@ -287,5 +316,39 @@ func TestV2ReclaimedLeaseOnlyCompletesPin(t *testing.T) {
 	}
 	if s.CheckCandidateRecovery(ctx, next.Lease) == nil {
 		t.Fatal("recovery after revocation")
+	}
+}
+
+func TestV2UnknownBaselineCannotComplete(t *testing.T) {
+	c := &dispatch.Candidate{Mode: "checks", BaseOID: strings.Repeat("a", 40), AcceptanceChecks: []dispatch.PinnedCheck{{ID: "business", SpecDigest: sha("a"), ApprovalEpoch: 4}}}
+	proof := &dispatch.VerificationCertificate{BaseOID: c.BaseOID, SubjectOID: strings.Repeat("b", 40), TreeOID: strings.Repeat("c", 40), CheckSetDigest: dispatch.CheckSetDigest(c.AcceptanceChecks), ApprovalEpoch: 4, VerificationID: strings.Repeat("d", 32), PassedBitmap: 1, EvidenceDigest: sha("b")}
+	e := dispatch.Evidence{Verified: true, AcceptanceCertificate: proof}
+	goal := GoalAcceptance{Candidate: c}
+	negative := *c.BaselineKey()
+	negative.Status = dispatch.BaselineNotGreen
+	if !dispatchAcceptsGoal(goal, e, &negative) {
+		t.Fatal("missed verified progress")
+	}
+	base, set, epoch, green := negative, negative, negative, negative
+	base.BaseOID, set.CheckSetDigest, epoch.ApprovalEpoch, green.Status = proof.SubjectOID, sha("b"), 3, dispatch.BaselineGreen
+	for name, b := range map[string]*dispatch.BaselineAcceptance{"missing": nil, "unknown": c.BaselineKey(), "base": &base, "predicate": &set, "epoch": &epoch, "green": &green} {
+		c.AllowPrePassingAcceptance = false
+		if dispatchAcceptsGoal(goal, e, b) {
+			t.Errorf("%s: accepted green terminal proof without opt-in", name)
+		}
+		c.AllowPrePassingAcceptance = true
+		if !dispatchAcceptsGoal(goal, e, b) {
+			t.Errorf("%s: ignored explicit opt-in", name)
+		}
+	}
+	c.GuardChecks, c.AcceptanceChecks = c.AcceptanceChecks, nil
+	e.Certificate, e.AcceptanceCertificate = proof, nil
+	spec := dispatch.Spec{SpecVersion: 2, Candidate: c}
+	if !spec.Accepts(e) || dispatchAcceptsGoal(goal, e, &negative) {
+		t.Fatal("Guard-only proof must satisfy only the order")
+	}
+	e.AcceptanceCertificate = proof
+	if spec.Accepts(e) || dispatchAcceptsGoal(goal, e, &negative) {
+		t.Fatal("extraneous business certificate accepted without a predicate")
 	}
 }

@@ -185,9 +185,9 @@ func (s *Store) IssueCandidate(ctx context.Context, t dispatch.Ticket, o dispatc
 		}
 		g := e.Certificate
 		if err := updateOne(ctx, c, `UPDATE dispatch_tickets SET seal_state='verified',certificate=json_extract(?3,'$.certificate'),
-    acceptance_certificate=json_extract(?3,'$.acceptanceCertificate'),verify_step=json_set(verify_step,'$.receipt',json(?3))
+    acceptance_certificate=json_extract(?3,'$.acceptanceCertificate'),verify_step=json_set(verify_step,'$.receipt',json(?3),'$.acceptanceCount',?8)
     WHERE home=?1 AND dispatch_id=?2 AND candidate_tree=?4 AND candidate_oid=?5 AND base_oid=?6 AND seal_state='prepared'
-    AND verify_remaining_ms=?7 AND json_extract(verify_step,'$.closed')=1`, []any{t.Home, t.ID, string(raw), g.TreeOID, g.SubjectOID, g.BaseOID, o.Limits.VerifyMS - e.VerifyMSUsed}); err != nil {
+    AND verify_remaining_ms=?7 AND json_extract(verify_step,'$.closed')=1`, []any{t.Home, t.ID, string(raw), g.TreeOID, g.SubjectOID, g.BaseOID, o.Limits.VerifyMS - e.VerifyMSUsed, len(o.Candidate.AcceptanceChecks)}); err != nil {
 			return err
 		}
 		_, err := c.ExecContext(ctx, `INSERT INTO dispatch_effects(home,dispatch_id,effect,stage,at_ms) VALUES(?,?,'candidate_pin','issuing',?)`, t.Home, t.ID, time.Now().UnixMilli())
@@ -202,7 +202,8 @@ func pendingCandidate(ctx context.Context, q rowQuerier, t dispatch.Ticket) (dis
 	var e dispatch.Evidence
 	var bound bool
 	err := q.QueryRowContext(ctx, `SELECT coalesce(json_extract(verify_step,'$.receipt'),'{}'),coalesce(
-   certificate=json_extract(verify_step,'$.receipt.certificate') AND acceptance_certificate=json_extract(verify_step,'$.receipt.acceptanceCertificate')
+   certificate=json_extract(verify_step,'$.receipt.certificate') AND acceptance_certificate IS json_extract(verify_step,'$.receipt.acceptanceCertificate')
+   AND (acceptance_certificate IS NULL)=(coalesce(json_extract(verify_step,'$.acceptanceCount'),1)=0)
    AND json_extract(certificate,'$.subjectOid')=candidate_oid AND json_extract(certificate,'$.treeOid')=candidate_tree AND json_extract(certificate,'$.baseOid')=base_oid
    AND json_extract(verify_step,'$.closed')=1
    AND EXISTS(SELECT 1 FROM dispatch_effects WHERE home=?1 AND dispatch_id=?2 AND effect='candidate_pin' AND stage='issuing'),0)
@@ -216,7 +217,7 @@ func pendingCandidate(ctx context.Context, q rowQuerier, t dispatch.Ticket) (dis
 	if json.Unmarshal(raw, &e) != nil || e.Digest != dispatch.EvidenceDigest(e) || e.Target != t.Target || e.DispatchID != t.ID || e.OrderDigest != t.Digest || e.Harness != t.Harness || e.State != "succeeded" {
 		return dispatch.Evidence{}, ErrRunAdmission
 	}
-	if !bound || e.Certificate == nil || e.AcceptanceCertificate == nil {
+	if !bound || e.Certificate == nil {
 		return e, ErrRunAdmission
 	}
 	return e, nil

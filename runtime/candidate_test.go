@@ -99,10 +99,14 @@ func newCandidateRun(t *testing.T, guard, accept string, allow bool, wall, deadl
 	return r
 }
 func TestSealCandidateCrashAfterRefBeforeTicket(t *testing.T) {
-	for _, window := range []string{"missing", "same", "foreign", "symbolic", "revoked", "expired", "incomplete", "denied", "reclaimed"} {
+	for _, window := range []string{"missing", "same", "guard_only", "foreign", "symbolic", "revoked", "expired", "incomplete", "denied", "reclaimed"} {
 		t.Run(window, func(t *testing.T) {
 			r := newCandidateRun(t, "true", "true", true, 15*time.Second, time.Minute)
 			ctx := t.Context()
+			if window == "guard_only" {
+				r.job.Order.Candidate.AcceptanceChecks = nil
+				r.job.Order.Digest = dispatch.OrderDigest(r.job.Order)
+			}
 			ref := "refs/lcx/dispatch/" + r.job.ID
 			// IssueCandidate commits. A real Git lock prevents publication in the
 			// pre-ref window; aborting result insertion rolls back pinned AND settled.
@@ -186,6 +190,9 @@ func TestSealCandidateCrashAfterRefBeforeTicket(t *testing.T) {
 			if err != nil || ev.State != want || reason != "" && ev.Reason != reason || !ev.UsageKnown || ev.Requests != 1 || ev.Tools != 0 || !ev.CleanupConfirmed || ev.Verified != (want == "succeeded") {
 				t.Fatalf("recovery: %s/%s known=%v requests=%d err=%v", ev.State, ev.Reason, ev.UsageKnown, ev.Requests, err)
 			}
+			if window == "guard_only" && (ev.Certificate == nil || ev.AcceptanceCertificate != nil) {
+				t.Fatal("recovery fabricated business evidence")
+			}
 			var saved, gotSeal, digest string
 			var confirmed, wantConfirmed int
 			if want == "succeeded" {
@@ -235,15 +242,28 @@ func TestVerifyCandidatePreflightArtifact(t *testing.T) {
 		name, cmd string
 		allow     bool
 		want      string
-	}{{"not_built", `if [ "$(git rev-parse HEAD)" = BASE_OID ]; then ./not-built; fi`, false, "succeeded"}, {"already_green", "true", false, "blocked"}, {"deadline", `if [ "$(git rev-parse HEAD)" != BASE_OID ]; then sleep 15; fi`, true, "blocked"}} {
+	}{{"not_built", `if [ "$(git rev-parse HEAD)" = BASE_OID ]; then ./not-built; fi`, false, "succeeded"}, {"already_green", "true", false, "succeeded"}, {"deadline", `if [ "$(git rev-parse HEAD)" != BASE_OID ]; then sleep 15; fi`, true, "blocked"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := time.Minute
 			if tc.name == "deadline" {
 				d = 8 * time.Second
 			}
 			r := newCandidateRun(t, "true", tc.cmd, tc.allow, 15*time.Second, d)
+			r.hooks.Started = func(ctx context.Context, ref dispatch.RunRef) error {
+				r.starts++
+				rows, err := r.e.CheckResults(ctx, ref.SessionID, -1, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range rows {
+					if row.Check == "accept" {
+						t.Errorf("baseline Acceptance consumed an approved dispatch episode: %s", row.Status)
+					}
+				}
+				return nil
+			}
 			ev, err := r.sup.ExecuteDispatch(t.Context(), r.job, r.hooks)
-			if err != nil || ev.State != tc.want || tc.name == "deadline" && (ev.Reason != "verify_timeout" || ev.Certificate != nil || ev.Requests != 1 || !ev.UsageKnown) || tc.name == "already_green" && (r.starts != 0 || ev.Reason != "acceptance_prepassed") || tc.name == "not_built" && (r.starts != 1 || ev.AcceptanceCertificate == nil || !ev.AcceptanceCertificate.AllPassed(1)) {
+			if err != nil || ev.State != tc.want || tc.name == "deadline" && (ev.Reason != "verify_timeout" || ev.Certificate != nil || ev.Requests != 1 || !ev.UsageKnown) || tc.name != "deadline" && (r.starts != 1 || ev.AcceptanceCertificate == nil || !ev.AcceptanceCertificate.AllPassed(1)) {
 				t.Fatalf("%s/%s calls=%d err=%v", ev.State, ev.Reason, r.calls, err)
 			}
 		})

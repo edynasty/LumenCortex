@@ -45,9 +45,9 @@ $$
 T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
 $$
 
-`evaluator.CandidateVerification.VerifyCandidate` runs each check against a private, read-only Git subject with pinned dependencies and its own scratch space. Baseline Guards must pass. If `allowPrePassingAcceptance` is true, skip baseline Acceptance. Otherwise only a fully green baseline rejects the order as already satisfied; a missing deliverable is not a Guard failure. Sandbox unavailability fails closed. The candidate needs all Guards; partial Acceptance can pin it but cannot complete the Goal.
+`evaluator.CandidateVerification.VerifyCandidate` runs each check against a private, read-only Git subject with pinned dependencies and its own scratch space. Before approval, `Engine.DetermineBaselineAcceptance` runs only the business checks on $H_0$ without a Worker or verification charge. The result never rejects a dispatch. After approval, only Guards run at preflight; red Guards or unavailable isolation stop execution. All Guards must also pass on $C$. For a Goal to complete, nonempty terminal Acceptance must pass in full and `dispatch.Candidate.AcceptsGoal` must see a matching `not_green` baseline or explicit `allowPrePassingAcceptance`. An order with no Acceptance checks can pin $C$ without a business certificate.
 
-`session.Store.ClaimDispatch` and `settleDispatchBudget` use frozen `bot_dispatch_reservations`, keyed by dispatch and Episode. Worker `maxWallMs` starts at `BeginRun` and includes cleanup. Baseline and final checks share `limits.verifyMs` (1–86,400,000 ms for checks, zero without checks); in-run feedback uses Worker time. Verification does not consume campaign active time.
+`session.Store.ClaimDispatch` and `settleDispatchBudget` use frozen `bot_dispatch_reservations`, keyed by dispatch and Episode. Worker `maxWallMs` starts at `BeginRun` and includes cleanup. Guard preflight and final verification share `limits.verifyMs` (1–86,400,000 ms for checks, zero without checks); in-run feedback uses Worker time. Verification does not consume campaign active time.
 
 $$
 V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad

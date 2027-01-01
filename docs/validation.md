@@ -6,7 +6,7 @@ This document separates architecture claims from evidence. The [Go runtime evide
 
 ## Slice A validation (0051, Host 1.21)
 
-`TestV51MinimalMigrationAndLegacyDigest` checks migration round-trip, downgrade refusal and the V1 digest. `TestSealCandidateCrashAfterRefBeforeTicket` interrupts real Git and SQLite settlement and checks both ref windows, conflict, revocation, metering and replay. `TestVerificationBudgetSurvivesRestart` covers closure, lost reservations and expiry. `TestVerificationBudgetWorkerClock` and `TestVerifyCandidatePreflightArtifact` separate phase deadlines and baseline behavior. `TestVerifyCandidateHostIsolation` and `TestVerifyCandidateExitCodes` distinguish OS isolation from business failures. These are deterministic breakpoints, not an exhaustive process-kill matrix or evidence for planned Slices B–E.
+`TestV51MinimalMigrationAndLegacyDigest` checks migration round-trip, downgrade refusal and the V1 digest. `TestSealCandidateCrashAfterRefBeforeTicket` interrupts real Git and SQLite settlement and checks both ref windows, conflict, revocation, metering and replay. `TestVerificationBudgetSurvivesRestart` covers closure, lost reservations and expiry. `TestVerificationBudgetWorkerClock` and `TestVerifyCandidatePreflightArtifact` separate phase deadlines and baseline behavior. `TestDispatchCandidateNative` and `TestV2UnknownBaselineCannotComplete` cover pre-approval observations, stale predicates, explicit opt-in and Guard-only orders. `TestVerifyCandidateHostIsolation` and `TestVerifyCandidateExitCodes` distinguish OS isolation from business failures. These are deterministic breakpoints, not an exhaustive process-kill matrix or evidence for planned Slices B–E.
 
 ## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
 

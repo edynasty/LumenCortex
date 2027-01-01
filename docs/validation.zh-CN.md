@@ -4,7 +4,7 @@
 
 ## Slice A 验证（0051、Host 1.21）
 
-`TestV51MinimalMigrationAndLegacyDigest` 验证迁移往返、拒绝降级和 V1 摘要。`TestSealCandidateCrashAfterRefBeforeTicket` 中断真实 Git 与 SQLite 结算，覆盖引用前后两处断点、冲突、撤权、计量和重投。`TestVerificationBudgetSurvivesRestart` 覆盖闭合、失主预扣和过期。`TestVerificationBudgetWorkerClock` 与 `TestVerifyCandidatePreflightArtifact` 区分阶段时限和基线行为。`TestVerifyCandidateHostIsolation` 与 `TestVerifyCandidateExitCodes` 区分系统隔离和业务失败。这些确定性断点不是穷尽进程强杀矩阵，也不代表计划中的 Slices B–E 已通过验证。
+`TestV51MinimalMigrationAndLegacyDigest` 验证迁移往返、拒绝降级和 V1 摘要。`TestSealCandidateCrashAfterRefBeforeTicket` 中断真实 Git 与 SQLite 结算，覆盖引用前后两处断点、冲突、撤权、计量和重投。`TestVerificationBudgetSurvivesRestart` 覆盖闭合、失主预扣和过期。`TestVerificationBudgetWorkerClock` 与 `TestVerifyCandidatePreflightArtifact` 区分阶段时限和基线行为。`TestDispatchCandidateNative` 与 `TestV2UnknownBaselineCannotComplete` 覆盖批准前判定、过期判据、显式放行及纯 Guard 工单。`TestVerifyCandidateHostIsolation` 与 `TestVerifyCandidateExitCodes` 区分系统隔离和业务失败。这些确定性断点不是穷尽进程强杀矩阵，也不代表计划中的 Slices B–E 已通过验证。
 
 ## 验证层次
 

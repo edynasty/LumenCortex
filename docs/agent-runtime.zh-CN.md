@@ -43,9 +43,9 @@ $$
 T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
 $$
 
-`evaluator.CandidateVerification.VerifyCandidate` 为每项检查创建独立只读 Git 检出，使用固定依赖和私有临时目录。基线 Guard 必须全绿。`allowPrePassingAcceptance` 为真时跳过基线 Acceptance；否则仅在基线已全绿时以无需交付为由拒单，缺少待交付产物不等于 Guard 失败。沙箱不可用则拒执。候选须通过全部 Guard；Acceptance 部分通过时可锚定，但不完结 Goal。
+`evaluator.CandidateVerification.VerifyCandidate` 为每项检查创建独立只读 Git 检出，使用固定依赖和私有临时目录。批准前，`Engine.DetermineBaselineAcceptance` 在 $H_0$ 上只判定业务检查，不启动 Worker、不扣验证预算，结果不拦截派单。批准后仅预检 Guard；Guard 失败或沙箱不可用则拒执。$C$ 上的 Guard 也必须全绿。只有非空终验 Acceptance 全绿，且 `dispatch.Candidate.AcceptsGoal` 确认基线为同一判据下的 `not_green` 或有显式 `allowPrePassingAcceptance`，Goal 才能完结。无 Acceptance 的工单可锚定 $C$，但没有业务验收证书。
 
-`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。基线和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
+`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。Guard 预检和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
 
 $$
 V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad

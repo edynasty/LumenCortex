@@ -25,18 +25,19 @@ type Limits struct {
 }
 
 type Spec struct {
-	SpecVersion int        `json:"specVersion,omitempty"`
-	Candidate   *Candidate `json:"candidate,omitempty"`
-	GoalID      string     `json:"goalId"`
-	BindingID   string     `json:"bindingId"`
-	Harness     string     `json:"harness"`
-	Objective   string     `json:"objective"`
-	Paths       []string   `json:"paths"`
-	FinalSHA256 string     `json:"finalSha256"`
-	Model       string     `json:"model,omitempty"`
-	Mode        string     `json:"mode,omitempty"`
-	Activation  string     `json:"activation"`
-	Limits      Limits     `json:"limits"`
+	SpecVersion        int                 `json:"specVersion,omitempty"`
+	Candidate          *Candidate          `json:"candidate,omitempty"`
+	GoalID             string              `json:"goalId"`
+	BindingID          string              `json:"bindingId"`
+	Harness            string              `json:"harness"`
+	Objective          string              `json:"objective"`
+	Paths              []string            `json:"paths"`
+	FinalSHA256        string              `json:"finalSha256"`
+	Model              string              `json:"model,omitempty"`
+	Mode               string              `json:"mode,omitempty"`
+	Activation         string              `json:"activation"`
+	Limits             Limits              `json:"limits"`
+	BaselineAcceptance *BaselineAcceptance `json:"baselineAcceptance,omitempty"`
 }
 
 type Order struct {
@@ -56,6 +57,8 @@ type Command struct {
 type Receipt struct {
 	OrderID, DispatchID, InstructionID, State, Harness, Digest string
 	Revision, ControlRevision                                  int64
+	BaselineStatus                                             string `json:"baselineStatus,omitempty"`
+	NoBusinessAcceptanceCriterion                              bool   `json:"noBusinessAcceptanceCriterion,omitempty"`
 }
 
 type Lease struct {

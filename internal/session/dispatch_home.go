@@ -55,6 +55,34 @@ func (s *Store) DispatchOrder(ctx context.Context, id string) (dispatch.Order, e
 	return readDispatchOrder(ctx, s.db, id)
 }
 
+// CachedBaselineAcceptance reuses only a known, digest-bound observation
+// within the same Goal and binding incarnation. The prepared order itself is
+// the cache: there is no independent lifetime or copy surviving privacy erasure.
+func (s *Store) CachedBaselineAcceptance(ctx context.Context, cmd dispatch.Command, b BotBinding) (*dispatch.BaselineAcceptance, error) {
+	key := cmd.Spec.Candidate.BaselineKey()
+	if key == nil {
+		return nil, nil
+	}
+	var o dispatch.Order
+	err := scanOrder(s.db.QueryRowContext(ctx, `SELECT `+orderColumns+orderFrom+`
+ WHERE o.goal_id=? AND o.spec_version=2 AND o.binding_id=? AND o.bot_id=? AND o.authority_revision=? AND o.issuer=?
+ AND o.workspace_id=? AND o.incarnation=? AND o.scope_generation=? AND o.config_digest=?
+ AND json_extract(o.spec,'$.baselineAcceptance.baseOid')=? AND json_extract(o.spec,'$.baselineAcceptance.checkSetDigest')=?
+ AND json_extract(o.spec,'$.baselineAcceptance.approvalEpoch')=? AND json_extract(o.spec,'$.baselineAcceptance.status') IN ('green','not_green')
+ ORDER BY o.rowid DESC LIMIT 1`, cmd.Spec.GoalID, b.ID, cmd.BotID, cmd.AuthorityRevision, cmd.Actor,
+		b.WorkspaceID, b.DBIncarnation, b.ScopeGeneration, cmd.ConfigDigest, key.BaseOID, key.CheckSetDigest, key.ApprovalEpoch), &o)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if o.State == "revoked" || o.Digest != dispatch.OrderDigest(o) {
+		return nil, nil
+	}
+	return o.BaselineReview(), nil
+}
+
 func (s *Store) DispatchOrders(ctx context.Context, goalID string) ([]dispatch.Order, error) {
 	// Global inspection includes templates and history. A Goal sees only its
 	// current occurrence, not the grants of previous or future occurrences.
@@ -150,7 +178,12 @@ func (s *Store) DispatchHistory(ctx context.Context, id string) ([]dispatch.Even
 }
 
 func dispatchReceipt(o dispatch.Order) dispatch.Receipt {
-	return dispatch.Receipt{OrderID: o.ID, Revision: o.Revision, Digest: o.Digest, Harness: o.Harness, State: o.State}
+	r := dispatch.Receipt{OrderID: o.ID, Revision: o.Revision, Digest: o.Digest, Harness: o.Harness, State: o.State,
+		NoBusinessAcceptanceCriterion: o.NoBusinessAcceptanceCriterion()}
+	if b := o.BaselineReview(); b != nil {
+		r.BaselineStatus = b.Status
+	}
+	return r
 }
 func jobReceipt(j dispatch.Job) dispatch.Receipt {
 	r := dispatchReceipt(j.Order)

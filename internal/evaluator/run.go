@@ -528,25 +528,26 @@ func fromRow(row session.EvalRow) Result {
 		Artifacts: artifacts, At: row.At}
 }
 
+// executeCheck runs the approved predicate. Only run persists session evidence;
+// Prepare can observe the baseline without opening a Worker or an episode.
+func (e *Evaluator) executeCheck(ctx context.Context, spec Spec) (string, []byte, *int, error) {
+	switch spec.Kind {
+	case KindTest, KindBuild, KindSemantic:
+		return e.runCommand(ctx, spec)
+	case KindSchema:
+		status, log := e.runSchema(spec)
+		return status, log, nil, nil
+	default:
+		return StatusError, []byte(fmt.Sprintf("unknown check kind %q\n", spec.Kind)), nil, nil
+	}
+}
+
 // run executes spec once as part of episode and stores its runtime result open in it, with its log
 // and, unless it passed, the diff its fingerprint covers.
 func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID string, snap snapshot, episode string) (Result, string, error) {
-	var (
-		status   string
-		log      []byte
-		exitCode *int
-	)
-	switch spec.Kind {
-	case KindTest, KindBuild, KindSemantic:
-		var err error
-		status, log, exitCode, err = e.runCommand(ctx, spec)
-		if err != nil {
-			return Result{}, "", err
-		}
-	case KindSchema:
-		status, log = e.runSchema(spec)
-	default:
-		status, log = StatusError, []byte(fmt.Sprintf("unknown check kind %q\n", spec.Kind))
+	status, log, exitCode, err := e.executeCheck(ctx, spec)
+	if err != nil {
+		return Result{}, "", err
 	}
 	at := time.Now().UTC()
 	logArtifact, err := e.putArtifact(ctx, ArtifactLog, log, at)
