@@ -134,7 +134,7 @@ func trustOpen(t testing.TB, r *Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+	if _, err := r.TrustWorkspace(state.GlobalDigest, r.Generation()); err != nil {
 		t.Fatal(err)
 	}
 }

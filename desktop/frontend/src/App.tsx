@@ -40,7 +40,7 @@ export default function App() {
   const [themePreference, setThemePreference] = useThemePreference();
   const [layout, setLayout] = useLayoutPreference();
   const t = copy[locale];
-  const [maxSteps, setMaxSteps] = useState(24);
+  const [maxSteps, setMaxSteps] = useState(0);
   const [command, setCommand] = useState("git status --short");
   const [busy, setBusy] = useState(false);
   // The IDE Agent panel's own in-flight flag: a turn sent there does not lock the Agents composer.
@@ -57,7 +57,7 @@ export default function App() {
     pickWorkspace,
     openWorkspace,
   } = useWorkspaceController({ setError, activationWarning: t.schedulerActivationUnknown });
-  useContextGraphOwner(state.workspace, state.workspaceGeneration); // DT07-AUDIT-F01: graphs belong to one owner
+  useContextGraphOwner(state.workspace, state.workspaceGeneration, config.trusted); // DT07-AUDIT-F01: graphs belong to one owner
   const arrival = useRef<Arrival | null>(null);
   const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions, arrival });
   const chat = workbenchState.ide.chat;
@@ -190,7 +190,7 @@ export default function App() {
   const targets = useComposerTargets({ workspace: state.workspace, labels: t, addPanelQuote: panel.addQuote, onNotice: setNotice });
 
   const projects = useProjects({
-    directory, switching: opening,
+    directory, switching: opening, setWorkspaceState: setState,
     state, activeRunIds, recent: recentProjects, missing: missingProjects, arrival, setRoute, openWorkspace, pickWorkspace, updateSessionUI, setError,
     front: workbenchState.mode === "ide" ? (chat.open ? chat.active : "") : selected,
     onLeave: () => {
@@ -265,7 +265,7 @@ export default function App() {
       config={config}
       configError={configError}
       catalog={catalog}
-      trusting={trusting}
+      trusting={trusting || opening || config.workspace !== state.workspace}
       configuredModels={configuredModels}
       policy={policy}
       maxSteps={maxSteps}

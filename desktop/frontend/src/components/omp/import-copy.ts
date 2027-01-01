@@ -1,6 +1,8 @@
 export const importCopy = {
   "zh-CN": {
     destination: "导入到",
+    trustRequired: "信任此工作区后，才能查找、预览和导入会话。请仅信任来源可靠的项目。",
+    trustFailed: "未能信任此工作区。请在设置中检查工作区状态后重试。",
     allSources: "全部来源",
     found: "找到会话",
     noMatches: "没有匹配的会话",
@@ -12,6 +14,8 @@ export const importCopy = {
   },
   en: {
     destination: "Import into",
+    trustRequired: "Trust this workspace to find, preview and import sessions. Only trust projects from a source you know.",
+    trustFailed: "Could not trust this workspace. Check its status in Settings and try again.",
     allSources: "All sources",
     found: "Sessions found",
     noMatches: "No matching sessions",

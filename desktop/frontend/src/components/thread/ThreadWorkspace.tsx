@@ -38,6 +38,7 @@ type Props = {
   historicalMessages: boolean;
   loadingOlderMessages: boolean;
   running: boolean;
+  activeRunId?: string;
   statusLabel: string;
   statusDetail: string;
   runningElsewhere: boolean;
@@ -64,6 +65,7 @@ type Props = {
   /** One line at the end of the thread, about its current run. */
   runNotice?: ReactNode;
   resolution?: ThreadResolution;
+  reviewLabel?: string;
   // The execution task cards (C3) and the delegation control in the composer.
   tasks?: ReactNode;
   delegationControl?: ReactNode;
@@ -113,6 +115,7 @@ export function ThreadWorkspace({
   historicalMessages,
   loadingOlderMessages,
   running,
+  activeRunId,
   statusLabel,
   statusDetail,
   runningElsewhere,
@@ -136,6 +139,7 @@ export function ThreadWorkspace({
   notice,
   runNotice,
   resolution,
+  reviewLabel,
   tasks,
   delegationControl,
   renderRuntimeRow, onRemember,
@@ -171,7 +175,7 @@ export function ThreadWorkspace({
 
   const entries = useMemo(() => groupEntries(messages, running, (message) => Boolean(renderRuntimeRow?.(message))), [messages, running, renderRuntimeRow]);
   const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
-  const signals = useThreadSignals(external ? "" : session.id, running, events);
+  const signals = useThreadSignals(external ? "" : session.id, running, events, activeRunId);
   const { whisper, openContext } = useContextWhisper(external ? "" : session.id, running, onOpenContext);
 
   // The call the run is in is the live line; the log has it once it is done.
@@ -190,7 +194,7 @@ export function ThreadWorkspace({
     <div className="thread-view">
       <div className="ledger-scroll" ref={scroller}>
         <div className="ledger" ref={ledger}>
-          <ThreadIntro session={session} resolution={!reviewable && resolution?.tone === "review" ? undefined : resolution}>
+          <ThreadIntro session={session} resolution={resolution}>
             {external && <span>{harnessName(session.harness!, controls?.registry)}</span>}
             {whisper && <WhisperChip whisper={whisper} labels={labels} onOpen={openContext} />}
           </ThreadIntro>
@@ -261,7 +265,8 @@ export function ThreadWorkspace({
             running={running}
             busy={busy}
             settled={resolution?.tone === "done"}
-            failureHeadline={statusDetail || statusLabel}
+            reviewLabel={reviewable ? reviewLabel : undefined}
+            failureHeadline={statusDetail || (phase === "failed" ? statusLabel : "")}
             checks={external ? undefined : signals.checks}
             ms={signals.times.ms}
             usage={signals.usage}

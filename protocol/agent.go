@@ -16,6 +16,9 @@ const (
 	// OriginCompletionBlocked marks a user row the completion gate appended when it
 	// refused the model's completion proposal.
 	OriginCompletionBlocked = "completion_blocked"
+	// OriginRepeatedSteps marks non-blocking advice after identical tool batches.
+	// It is neither a new human turn nor an acceptance or completion decision.
+	OriginRepeatedSteps = "repeated_steps"
 	// OriginResume marks the user row Start appends when a run begins after a row that is not a
 	// user row, so a turn never spans runs (design §3.2, §4.6).
 	OriginResume = "resume"

@@ -177,6 +177,7 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, fmt.Errorf("daemon: recover global command receipts: %w", err)
 	}
 	clients.SetOnRevoke(func(clientID string) {
+		d.workspaces.releaseRevokedClient(clientID)
 		_ = d.globalReceipts.RetireActiveForPrincipal(context.Background(), clientID)
 	})
 	// Opus O05: reconcile offline/cross-process revocations on startup so no revoked or removed
@@ -858,7 +859,7 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 		return nil, nil, err
 	}
 	digest := PlainIntentDigest(hostapi.MethodWorkspaceOpen, client.ClientID, req.Params)
-	return d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func(effect *GlobalEffect) (any, error) {
+	result, receipt, err := d.RunGlobalDurable(ctx, client, hostapi.MethodWorkspaceOpen, req, digest, func(effect *GlobalEffect) (any, error) {
 		effect.MarkInProgress()
 		view, err := d.workspaces.Open(ctx, client, p.Path, p.KeepOpen)
 		if err != nil {
@@ -870,6 +871,19 @@ func (d *Daemon) handleWorkspaceOpen(ctx context.Context, client *AuthenticatedC
 		}
 		return view, nil
 	})
+	// A durable replay is a historical result. A close and reopen can keep the
+	// same workspace and database IDs without preserving this attachment. Keep
+	// the receipt intact, but never hand out a dead attachment as a live one.
+	if replay, ok := result.(json.RawMessage); ok && err == nil {
+		var opened hostapi.WorkspaceOpenView
+		if json.Unmarshal(replay, &opened) != nil {
+			return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "invalid workspace.open result")
+		}
+		if _, err := d.workspaces.CheckAttachment(client.ClientID, opened.Workspace.WorkspaceID, opened.AttachmentID); err != nil {
+			return nil, nil, err
+		}
+	}
+	return result, receipt, err
 }
 
 func (d *Daemon) handleWorkspaceRelease(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {

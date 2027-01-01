@@ -3522,7 +3522,8 @@
     {
       "method": "TrustWorkspace",
       "params": [
-        "string"
+        "string",
+        "uint64"
       ],
       "results": [
         "desktop/backend.ConfigState",

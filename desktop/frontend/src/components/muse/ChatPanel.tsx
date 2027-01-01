@@ -69,6 +69,24 @@ export type ChatProps = {
   onWaiting: (id: string) => void;
 };
 
+// Each loaded page gets its own scroll intent. A historical page starts at the
+// top and never follows a refresh; the latest page starts at the bottom.
+function ChatLog({ history, latest, children }: React.PropsWithChildren<{ history: BotChatHistoryView; latest: boolean }>) {
+  const thread = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  useLayoutEffect(() => {
+    const node = thread.current;
+    if (node && latest && pinned.current) node.scrollTop = node.scrollHeight;
+  }, [latest, history.messages]);
+  return <div role="log" aria-label={titleOf(history.chat)} className="muse-thread" ref={thread} tabIndex={0}
+    onScroll={latest ? ({ currentTarget: node }) => {
+      // Capture the gap before a poll adds height, not after React commits it.
+      pinned.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 24;
+    } : undefined}>
+    {children}
+  </div>;
+}
+
 export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onGoal, waiting, onWaiting }: ChatProps & {
   bot: BotView; bindings: BotBindingView[]; project: (id: string) => string;
 }) {
@@ -88,12 +106,6 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
   const awaitingCard = current?.state === "awaiting_card";
   const locked = running || awaitingCard || history.refreshing;
   const control = { botId, chatId, expectedRevision: current?.revision ?? 0 };
-  const thread = useRef<HTMLDivElement>(null);
-  const tail = h?.messages.at(-1)?.seq;
-  useLayoutEffect(() => {
-    const node = thread.current;
-    if (node) node.scrollTop = before ? 0 : node.scrollHeight;
-  }, [chatId, before, tail]);
   const available = page.data?.chats ?? [];
   return <section className="muse-section" aria-label={t.talk}>
     <div className="muse-actions">
@@ -132,7 +144,7 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
         {waiting && <Button size="sm" disabled={m.busy} onClick={() => onWaiting(waiting)}>{t.dispatchPending} · {waiting}</Button>}
         {running && h.chat.turnId && <ActionButton op="BotTurnCancel" body={{ botId, turnId: h.chat.turnId }} confirm={t.cancelling}>{t.cancel}</ActionButton>}
       </div>
-      {!blocked && (h.messages.length > 0 ? <div key={chatId} role="log" aria-label={titleOf(h.chat)} className="muse-thread" ref={thread} tabIndex={0}>
+      {!blocked && (h.messages.length > 0 ? <ChatLog key={`${botId}:${chatId}:${before}`} history={h} latest={!before}>
         {h.messages.map(row => <div className="muse-message" key={row.seq} data-owner={row.role}>
           <strong>{row.role === "user" ? t.you : bot.displayName}</strong>
           {row.text && <p>{row.text}</p>}{row.truncated && <p className="muse-note">{t.omitted}</p>}
@@ -142,7 +154,7 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
             {row.routineId && <Button size="sm" disabled={m.busy} onClick={() => onRoutine(row.routineId!)}>{t.routineLink}</Button>}
           </div>}
         </div>)}
-      </div> : <p className="muse-note">{t.threadHint}</p>)}
+      </ChatLog> : <p className="muse-note">{t.threadHint}</p>)}
       {!h.chat.archived && !before && <>
         <textarea rows={3} aria-label={t.compose} placeholder={t.compose} value={draft} disabled={m.busy || blocked} onChange={e => edit(e.target.value)} />
         {oversized && <p className="muse-error" role="alert">{t.chatSize}</p>}

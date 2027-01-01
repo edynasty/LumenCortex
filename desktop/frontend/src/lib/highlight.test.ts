@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_HIGHLIGHT_LINES, SLICE_LINES, highlight, peekHighlight } from "./highlight";
+import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_LINES, SLICE_LINES, highlight, peekHighlight, progressiveHighlight, withinHighlightBudget } from "./highlight";
 
 const join = (line: { content: string }[]) => line.map((token) => token.content).join("");
 
@@ -46,6 +46,49 @@ describe("highlight", () => {
     expect(await highlight("x", "brainfuck")).toBeUndefined();
     expect(await highlight("x", "text")).toBeUndefined();
     expect(await highlight("a\n".repeat(MAX_HIGHLIGHT_LINES + 1), "typescript")).toBeUndefined();
+  });
+
+  it("accepts both exact limits, counting the final open line and rejecting one more unit", async () => {
+    const code = "\n".repeat(MAX_HIGHLIGHT_LINES - 1).padEnd(MAX_HIGHLIGHT_CHARS, "x");
+    expect(withinHighlightBudget(code)).toBe(true);
+    expect(withinHighlightBudget(code, MAX_HIGHLIGHT_LINES)).toBe(true);
+    expect(await highlight(`${code}x`, "typescript")).toBeUndefined();
+    expect(await highlight("\n".repeat(MAX_HIGHLIGHT_LINES), "typescript")).toBeUndefined();
+  });
+
+  it("leaves an unusually long line plain without losing the code or its neighbours' colours", async () => {
+    const code = `const before = 0;\nconst long = '${"a".repeat(1000)}';\nconst after = 1;`;
+    const lines = await highlight(code, "typescript");
+    expect(lines!.map(join)).toEqual(code.split("\n"));
+    expect(lines![1].some((token) => token.dark || token.light)).toBe(false);
+    expect(lines![2].some((token) => token.dark && token.light)).toBe(true);
+  });
+
+  it("stops before a pending slice, resumes for another reader, and never caches a cancelled block", async () => {
+    const source = Array.from({ length: SLICE_LINES + 1 }, (_, index) => `// cancel ${index}`);
+    const code = source.join("\n");
+    let live = true;
+    const cancelled = highlight(code, "typescript", () => live);
+    live = false;
+    expect(await cancelled).toBeUndefined();
+    expect(peekHighlight(code, "typescript")).toBeUndefined();
+
+    const document = progressiveHighlight(source, "typescript");
+    live = true;
+    const first = document.upTo(Infinity, () => live);
+    live = false;
+    await first;
+    expect(document.lines).toHaveLength(0);
+    await document.upTo(Infinity, () => document.lines.length < SLICE_LINES);
+    expect(document.lines).toHaveLength(SLICE_LINES);
+    const opening = document.lines[0];
+    live = true;
+    const leaving = document.upTo(Infinity, () => live);
+    const staying = document.upTo(Infinity);
+    live = false;
+    await Promise.all([leaving, staying]);
+    expect(document.lines[0]).toBe(opening);
+    expect(document.lines.map(join)).toEqual(source);
   });
 
   it("answers the same code from its cache, synchronously through peekHighlight", async () => {

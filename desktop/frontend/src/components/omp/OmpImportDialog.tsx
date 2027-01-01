@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useOmpImport } from "../../app/hooks/useOmpImport";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { railPlugins } from "../../lib/plugins";
@@ -23,6 +23,9 @@ type Props = {
   locale: Locale;
   workspace?: string;
   workspaceGeneration?: number;
+  trusted?: boolean;
+  trusting?: boolean;
+  onTrust?: () => Promise<string>;
   plugins?: PluginInfo[];
   pluginsLoading?: boolean;
   /** Empty for the combined rail entry. Settings and external plugins name their own source. */
@@ -44,9 +47,15 @@ function OpenImportDialog(props: Props) {
   const { workspace, workspaceGeneration, plugins, pluginsLoading, labels, initialSourceId, onClose } = props;
   const hidden = useHiddenPluginIds();
   const [owner] = useState({ workspace, workspaceGeneration });
+  const [refused, setRefused] = useState(false);
+  const onUntrusted = useCallback(() => setRefused(true), []);
+  // Once the config reflects the refusal, its next confirmed trust can also come from elsewhere.
+  useEffect(() => { if (props.trusted === false) setRefused(false); }, [props.trusted]);
   const changed = workspace !== owner.workspace || workspaceGeneration !== owner.workspaceGeneration;
   useEffect(() => { if (changed) onClose(); }, [changed, onClose]);
   if (changed) return null;
+  // Unmount, rather than cover, the scan: access loss invalidates every list and preview handle.
+  if (props.trusted === false || refused) return <ImportTrust {...props} onRetry={() => setRefused(false)} />;
   if (pluginsLoading) return (
     <Modal label={labels.importTitle} onClose={onClose} className="omp-import-sheet">
       <LoadingState label={labels.pluginsLoading} />
@@ -58,17 +67,63 @@ function OpenImportDialog(props: Props) {
   const eligible = plugins && railPlugins(plugins, initialSourceId ? new Set() : hidden, labels)
     .filter(({ plugin, sourceId }) => sourceId === initialSourceId || (plugin.builtin && !hidden.has(plugin.manifest.id)))
     .map(({ sourceId }) => sourceId);
-  return <ImportSheet key={JSON.stringify([initialSourceId, eligible])} {...props} eligible={eligible} />;
+  return <ImportSheet key={JSON.stringify([initialSourceId, eligible])} {...props} eligible={eligible} onUntrusted={onUntrusted} />;
 }
 
-function ImportSheet({ labels, locale, workspace, initialSourceId, eligible, onClose, onImported, onOpenPlugins }: Props & { eligible?: string[] }) {
+function ImportHeader({ labels, locale, workspace, onClose, importing }: Pick<Props, "labels" | "locale" | "workspace" | "onClose"> & { importing?: boolean }) {
+  return (
+    <header className="omp-import-head">
+      <div className="omp-import-titles">
+        <h2 className="dialog-title">{labels.importTitle}</h2>
+        <p className="dialog-lede">{labels.importLede}</p>
+        {workspace && (
+          <p className="omp-destination">
+            <Icon name="folder" size={14} />{importCopy[locale].destination}
+            <bdi className="path" title={workspace}>{workspace}</bdi>
+          </p>
+        )}
+      </div>
+      <IconButton icon={<Icon name="close" size={14} />} label={labels.close} size="sm" disabled={importing} onClick={onClose} />
+    </header>
+  );
+}
+
+function ImportTrust({ labels, locale, workspace, onClose, onTrust, trusting, onRetry }: Props & { onRetry: () => void }) {
+  const words = importCopy[locale];
+  const [failed, setFailed] = useState(false);
+  async function requestTrust() {
+    setFailed(false);
+    if (await onTrust?.()) setFailed(true);
+    else onRetry();
+  }
+  return (
+    <Modal label={labels.importTitle} onClose={onClose} className="omp-import-sheet">
+      <ImportHeader labels={labels} locale={locale} workspace={workspace} onClose={onClose} />
+      <div className="omp-import-body is-empty">
+        <EmptyState icon={<Icon name="permission" size={18} />} title={labels.settingsUntrusted}
+          body={onTrust ? words.trustRequired : labels.hostErrors.WORKSPACE_UNTRUSTED}
+          action={onTrust ? (
+            <Button variant="primary" size="sm" disabled={trusting} onClick={requestTrust}>
+              {trusting ? labels.mcpTrusting : labels.mcpTrustWorkspace}
+            </Button>
+          ) : <Button variant="secondary" size="sm" onClick={onRetry}>{labels.retry}</Button>} />
+        {failed && <p className="omp-import-error" role="alert">{words.trustFailed}</p>}
+      </div>
+      <footer className="dialog-actions omp-import-actions">
+        <Button variant="secondary" onClick={onClose}>{labels.cancel}</Button>
+      </footer>
+    </Modal>
+  );
+}
+
+function ImportSheet({ labels, locale, workspace, initialSourceId, eligible, onClose, onImported, onOpenPlugins, onUntrusted }: Props & { eligible?: string[]; onUntrusted: () => void }) {
   const words = importCopy[locale];
   const [scope, setScope] = useState<Scope>("workspace");
   const [search, setSearch] = useState("");
   // The key above owns the source set. Parent renders must not trigger another scan.
   const [ids] = useState(eligible);
   const all = scope === "all";
-  const data = useOmpImport({ all, query: search.trim(), initialSourceId, eligible: ids });
+  const data = useOmpImport({ all, query: search.trim(), initialSourceId, eligible: ids, onUntrusted });
   const { sources, sourcesError, importing, groups, selection, preview } = data;
   const unavailable = !!sourcesError || sources?.length === 0;
   const close = () => { if (!importing) onClose(); };
@@ -94,19 +149,7 @@ function ImportSheet({ labels, locale, workspace, initialSourceId, eligible, onC
 
   return (
     <Modal label={labels.importTitle} onClose={close} className="omp-import-sheet">
-      <header className="omp-import-head">
-        <div className="omp-import-titles">
-          <h2 className="dialog-title">{labels.importTitle}</h2>
-          <p className="dialog-lede">{labels.importLede}</p>
-          {workspace && (
-            <p className="omp-destination">
-              <Icon name="folder" size={14} />{words.destination}
-              <bdi className="path" title={workspace}>{workspace}</bdi>
-            </p>
-          )}
-        </div>
-        <IconButton icon={<Icon name="close" size={14} />} label={labels.close} size="sm" disabled={importing} onClick={close} />
-      </header>
+      <ImportHeader labels={labels} locale={locale} workspace={workspace} onClose={close} importing={importing} />
       {unavailable ? (
         <div className="omp-import-body is-empty">
           {sourcesError ? (

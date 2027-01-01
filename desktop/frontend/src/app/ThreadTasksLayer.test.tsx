@@ -1,7 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ThreadIntro } from "../components/thread/ThreadIntro";
+import { ThreadOutcome } from "../components/thread/ThreadOutcome";
 import { copy } from "../lib/i18n/app-copy";
 import type { Session, TaskStateInfo } from "../types";
+import { threadWorkspaceLabels } from "./presentation-model";
 import { ThreadTasksLayer } from "./ThreadTasksLayer";
 
 const mocks = vi.hoisted(() => ({
@@ -26,16 +29,17 @@ function session(status: string): Session {
     updatedAt: "2026-11-27T00:00:00Z",
     status,
     goal: "Fix the window",
+    final: "Updated the window.",
   };
 }
 
-const layer = (status: string) => (
+const layer = (status: string, running = false) => (
   <ThreadTasksLayer
     session={session(status)}
     events={[]}
     subagents={[]}
     messages={[]}
-    running={false}
+    running={running}
     busy={false}
     labels={labels}
     onRefreshThread={async () => undefined}
@@ -43,7 +47,14 @@ const layer = (status: string) => (
     onDelegationChange={() => undefined}
     delegationCeiling="propose"
   >
-    {({ resolution }) => <span data-testid="resolution">{resolution?.label ?? "none"}</span>}
+    {({ resolution, reviewLabel }) => (
+      <>
+        <ThreadIntro session={session(status)} resolution={resolution} />
+        <ThreadOutcome session={session(status)} messages={[]} running={running} busy={false}
+          settled={resolution?.tone === "done"} failureHeadline="" reviewLabel={reviewLabel}
+          labels={threadWorkspaceLabels(labels)} onRetry={vi.fn()} />
+      </>
+    )}
   </ThreadTasksLayer>
 );
 
@@ -52,23 +63,32 @@ describe("ThreadTasksLayer resolution", () => {
     for (const mock of Object.values(mocks)) mock.mockReset();
   });
 
-  // The conversation page's copy of the rule M2-L06 fixed in the Inspector's task pane: Core's
-  // ReadyForReview holds vacuously before the first run, so a thread still in `created` says nothing,
-  // and Core's word holds once it has run.
-  it("says ready for review only once the thread has run", async () => {
-    mocks.taskState.mockResolvedValue({
-      sessionId: "s1",
-      version: 3,
-      pendingEdits: 0,
-      state: { brief: "Fix the window", resolution: { state: "open" }, windowStartSeq: 0 },
-      obligations: [],
-      readyForReview: true,
-    } satisfies TaskStateInfo);
-    const { rerender } = render(layer("created"));
-    expect(await screen.findByText(labels.taskResolutionOpen)).toBeTruthy();
-    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+  const task = (state: string): TaskStateInfo => ({
+    sessionId: "s1",
+    version: 3,
+    pendingEdits: 0,
+    state: { brief: "Fix the window", resolution: { state }, windowStartSeq: 0 },
+    obligations: [],
+    readyForReview: true,
+  });
 
-    rerender(layer("completed"));
-    expect(await screen.findByText(labels.taskReadyForReview)).toBeTruthy();
+  it("puts review readiness only in the completed answer's footer, never in the title or a follow-up", async () => {
+    mocks.taskState.mockResolvedValue(task("open"));
+    const { rerender } = render(layer("completed"));
+    const hint = await screen.findByText(labels.taskReadyForReview);
+    expect(hint.closest("footer")).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).closest("header")).not.toHaveTextContent(labels.taskReadyForReview);
+    rerender(layer("completed", true));
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+    rerender(layer("interrupted"));
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+  });
+
+  it.each([["done", labels.taskResolutionDone], ["dropped", labels.taskResolutionDropped]])("keeps the %s objective in the header", async (state, label) => {
+    mocks.taskState.mockResolvedValue(task(state));
+    render(layer("completed"));
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 }).closest("header")).toHaveTextContent(label);
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
   });
 });

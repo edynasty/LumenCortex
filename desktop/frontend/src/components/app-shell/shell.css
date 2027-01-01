@@ -23,6 +23,9 @@
   --main-start: calc(var(--rail-w) + var(--sidebar-current));
   --main-end: calc(var(--inspector-current) + var(--pane-gap));
 }
+.lc-window.no-rail:not(.is-compact):not(.is-welcome) { --main-start: var(--sidebar-current); }
+.lc-window.no-rail.no-sidebar:not(.is-compact):not(.is-welcome) { --main-start: var(--pane-gap); }
+.lc-window.no-rail.no-sidebar:not(.is-compact):not(.is-welcome) .window-body { padding-left: var(--pane-gap); }
 .lc-window.has-inspector { --main-end: calc(var(--inspector-current) + 2 * var(--pane-gap)); }
 .lc-window.is-panel-expanded { --main-end: var(--pane-gap); }
 .toolbar .expand-panel { margin-right: var(--pane-gap); }

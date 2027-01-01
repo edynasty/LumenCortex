@@ -111,7 +111,11 @@ func (s *Service) searchText(ctx context.Context, query, relative string, limit 
 			}
 			match := ToolSearchMatch{SearchMatch: SearchMatch{Path: rel, Line: number, Column: column + 1, Text: string(line)}}
 			if opts.Context != 0 {
-				match.Before, match.After = surrounding(data[:start], data[offset:], opts.Context)
+				var fits bool
+				match.Before, match.After, fits = surrounding(data[:start], data[offset:], opts.Context, remaining-len(line))
+				if !fits {
+					return fs.SkipAll
+				}
 			}
 			row, _ := json.Marshal(match)
 			remaining -= len(row) + 1
@@ -133,20 +137,33 @@ func lineBody(line []byte) []byte {
 	return bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 }
 
-func surrounding(prefix, suffix []byte, n int) (before, after []string) {
+// JSON strings never encode in fewer bytes than their raw contents (even
+// invalid UTF-8 is replaced with a non-shorter encoding). A raw over-budget
+// context cannot fit the later exact row encoding, so avoid its allocation.
+func surrounding(prefix, suffix []byte, n, rawBudget int) (before, after []string, fits bool) {
 	for len(prefix) > 0 && len(before) < n {
 		start := bytes.LastIndexByte(prefix[:len(prefix)-1], '\n') + 1
-		before = append(before, string(lineBody(prefix[start:])))
+		line := lineBody(prefix[start:])
+		rawBudget -= len(line)
+		if rawBudget < 0 {
+			return nil, nil, false
+		}
+		before = append(before, string(line))
 		prefix = prefix[:start]
 	}
 	slices.Reverse(before)
 	for raw := range bytes.Lines(suffix) {
-		after = append(after, string(lineBody(raw)))
+		line := lineBody(raw)
+		rawBudget -= len(line)
+		if rawBudget < 0 {
+			return nil, nil, false
+		}
+		after = append(after, string(line))
 		if len(after) == n {
 			break
 		}
 	}
-	return before, after
+	return before, after, true
 }
 
 type queryMatcher struct {

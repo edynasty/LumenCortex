@@ -89,6 +89,18 @@ beforeEach(() => {
   });
 });
 
+it.each(["", "a"])("only offers actions a draft from the current workspace for session '%s'", (sessionId) => {
+  const { result, rerender } = render({ sessionId });
+  act(() => result.current.setGoal("draft in original project"));
+  rerender({ sessionId, workspace: "/work/other" });
+  expect(result.current.goal).toBe("");
+  expect(sent.options.at(-1)?.goal).toBe("");
+  act(() => result.current.setGoal("another project"));
+  rerender({ sessionId, workspace: PROJECT });
+  expect(result.current.goal).toBe("draft in original project");
+  expect(sent.options.at(-1)?.goal).toBe("draft in original project");
+});
+
 it("does not transfer Fast billing consent to a different upstream or configuration under the same alias", () => {
   const { result, rerender } = render({ sessionId: "a", modelID: "first", revision: "v1" });
   const config = () => (sent.options.at(-1)!.getAgentConfig as () => { serviceTier?: string })();

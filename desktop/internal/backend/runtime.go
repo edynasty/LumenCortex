@@ -47,7 +47,8 @@ type Runtime struct {
 	workspace string
 	// lifecycle serializes workspace switches, Close and daemon replacement. A run never holds it.
 	lifecycle       sync.Mutex
-	updateWorkspace string // guarded by lifecycle; reattach if the installer cannot launch
+	lostOpen        pendingOpen // guarded by lifecycle, independent of the installed workspace
+	updateWorkspace string      // guarded by lifecycle; reattach if the installer cannot launch
 	// generation counts the workspace attachments this Runtime installed; an open that kept the attached
 	// project does not change it (Generation).
 	generation uint64
@@ -200,7 +201,7 @@ func (r *Runtime) Owner() WorkspaceOwner {
 }
 
 // Generation counts the workspace attachments this Runtime installed. An OpenWorkspace that kept the
-// open project (the same directory under any spelling, on the same daemon instance) leaves it unchanged,
+// open project (the same directory under any spelling, on the same authenticated connection) leaves it unchanged,
 // so the app keeps that project's Hub stream and terminals; a change means the attachment was replaced.
 func (r *Runtime) Generation() uint64 {
 	r.mu.RLock()
@@ -228,7 +229,7 @@ func sameDirectory(a, b string) bool {
 
 // OpenWorkspace attaches the project at path in the daemon and answers with its state.
 //
-// The same project, under any spelling, is not re-attached (WS-01, HB-D01): its attachment and streams
+// On the same connection the same project is not re-attached (WS-01, HB-D01): its attachment and streams
 // are kept and its state is read again. Another project is attached as a candidate first, and its state
 // is read through the candidate's Host before anything is switched (HB-D10): when the attach or that
 // read fails only the candidate is released, and the project that was open stays open. The previous

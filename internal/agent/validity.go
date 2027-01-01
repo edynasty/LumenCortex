@@ -19,6 +19,7 @@ const (
 	viewKindValidity viewKind = iota
 	viewKindLight
 	viewKindHistory
+	viewKindAdvice // provisional tail only; never carried to a later projection
 	viewKinds
 )
 

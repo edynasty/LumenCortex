@@ -43,11 +43,11 @@ describe("useThreadSignals", () => {
   beforeEach(() => {
     for (const fn of Object.values(bridge)) fn.mockReset();
     bridge.sessionChecks.mockResolvedValue({ sessionId: "s1", env: { head: "h", dirtyHash: "", worktreeId: "" }, checks: [{ spec: { id: "t", kind: "test", timeout: 0, required: true, source: "workspace" }, satisfied: true }] });
-    bridge.hubView.mockResolvedValue({ root: "s1", generatedAt: "", cursor: 0, tasks: [], agents: [{ sessionId: "s1", role: "root", state: "idle", live: false, boundary: { event: "" }, revision: 1, spend: { requests: 3, promptTokens: 1, completionTokens: 1, totalTokens: 1200, costKnown: false } }] });
+    bridge.hubView.mockResolvedValue({ root: "s1", generatedAt: "", cursor: 0, tasks: [], agents: [{ sessionId: "s1", runId: "run1", role: "root", state: "running", live: true, boundary: { event: "" }, revision: 1, spend: { requests: 3, promptTokens: 1, completionTokens: 1, totalTokens: 1200, costKnown: false } }] });
   });
 
   it("reads checks and spend when the thread opens and when its run ends, and never starts a Hub stream", async () => {
-    const { result, rerender } = renderHook(({ running, events }: { running: boolean; events: RuntimeEvent[] }) => useThreadSignals("s1", running, events), { initialProps: { running: true, events: [] as RuntimeEvent[] } });
+    const { result, rerender } = renderHook(({ running, events }: { running: boolean; events: RuntimeEvent[] }) => useThreadSignals("s1", running, events, running ? "run1" : undefined), { initialProps: { running: true, events: [] as RuntimeEvent[] } });
     await waitFor(() => expect(result.current.checks).toEqual({ satisfied: 1, required: 1 }));
     expect(result.current.usage).toEqual({ requests: 3, tokens: 1200, estimatedTokens: 0 });
     expect(bridge.hubView).toHaveBeenCalledTimes(1);
@@ -55,7 +55,7 @@ describe("useThreadSignals", () => {
     // While running, the live events win over the Hub view read at open.
     const live: RuntimeEvent[] = [
       { seq: 1, at: "", type: "tool.start", sessionId: "s1", data: { toolCallId: "c", name: "shell", step: 2 } },
-      { seq: 2, at: "", type: "budget.spend", sessionId: "s1", data: { modelRequests: 4, knownTokens: 1500 } },
+      { seq: 2, at: "", type: "budget.spend", sessionId: "s1", runId: "run1", data: { modelRequests: 4, knownTokens: 1500 } },
     ];
     rerender({ running: true, events: live });
     expect(result.current.tool).toEqual({ name: "shell", step: 2 });
@@ -76,7 +76,7 @@ describe("useThreadSignals", () => {
 
   // DTI-R-05: a check change re-reads the same thread; its chips stay until the new answer arrives.
   it("keeps the last signals while it re-reads the same thread, and drops them for another", async () => {
-    const { result, rerender } = renderHook(({ sessionId, events }: { sessionId: string; events: RuntimeEvent[] }) => useThreadSignals(sessionId, true, events), { initialProps: { sessionId: "s1", events: [] as RuntimeEvent[] } });
+    const { result, rerender } = renderHook(({ sessionId, events }: { sessionId: string; events: RuntimeEvent[] }) => useThreadSignals(sessionId, true, events, "run1"), { initialProps: { sessionId: "s1", events: [] as RuntimeEvent[] } });
     await waitFor(() => expect(result.current.checks).toEqual({ satisfied: 1, required: 1 }));
     bridge.sessionChecks.mockReturnValue(new Promise(() => undefined));
     bridge.hubView.mockReturnValue(new Promise(() => undefined));
@@ -86,6 +86,13 @@ describe("useThreadSignals", () => {
     expect(result.current.usage?.requests).toBe(3);
     await act(async () => rerender({ sessionId: "s2", events: [] }));
     expect(result.current.checks).toBeUndefined();
+    expect(result.current.usage).toBeUndefined();
+  });
+
+  it("never labels a previous run's spend as the follow-up's own", async () => {
+    const events = [{ seq: 1, at: "", sessionId: "s1", type: "budget.spend", runId: "run1", data: { knownTokens: 857051 } }];
+    const { result } = renderHook(() => useThreadSignals("s1", true, events, "run2"));
+    await waitFor(() => expect(result.current.checks).toBeDefined());
     expect(result.current.usage).toBeUndefined();
   });
 

@@ -103,19 +103,20 @@ async function withLanguage(language: string): Promise<HighlighterCore> {
 
 const key = (code: string, language: string) => `${language}\u0000${code}`;
 
-function tooLarge(code: string): boolean {
-  if (code.length > MAX_HIGHLIGHT_CHARS) return true;
+/** Check the whole block, including its unfinished line, before choosing a folded preview. */
+export function withinHighlightBudget(code: string, lineCount?: number): boolean {
+  if (code.length > MAX_HIGHLIGHT_CHARS) return false;
+  if (lineCount !== undefined) return lineCount <= MAX_HIGHLIGHT_LINES;
   let lines = 1;
   for (let index = code.indexOf("\n"); index !== -1; index = code.indexOf("\n", index + 1)) {
-    lines += 1;
-    if (lines > MAX_HIGHLIGHT_LINES) return true;
+    if (++lines > MAX_HIGHLIGHT_LINES) return false;
   }
-  return false;
+  return true;
 }
 
 /** The highlighted lines already computed for this code, without waiting; for a first paint in colour. */
 export function peekHighlight(code: string, language: string): HighlightedLines | undefined {
-  return cache.get(key(code, language));
+  return code.length <= CACHE_CHARS ? cache.get(key(code, language)) : undefined;
 }
 
 /** One slice's tokens in both themes, and the grammar's state after its last line. */
@@ -158,9 +159,12 @@ export function progressiveHighlight(source: readonly string[], language: string
   const lines: HighlightedLines = [];
   let state: GrammarState | undefined;
   let slice: Promise<void> | undefined;
-  const next = async () => {
+  const next = async (wanted?: () => boolean) => {
     const made = await withLanguage(language);
     if (lines.length > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    // The view can disappear while the grammar loads or between slices. Another caller sharing
+    // this slice can still advance on its next pass through upTo.
+    if (wanted && !wanted()) return;
     const done = tokenize(made, language, source.slice(lines.length, lines.length + SLICE_LINES).join("\n"), state);
     state = done.state;
     lines.push(...done.lines);
@@ -169,7 +173,7 @@ export function progressiveHighlight(source: readonly string[], language: string
     lines,
     upTo: async (line, wanted) => {
       while (lines.length <= line && lines.length < source.length && (!wanted || wanted())) {
-        slice ??= next().finally(() => { slice = undefined; });
+        slice ??= next(wanted).finally(() => { slice = undefined; });
         await slice;
       }
     },
@@ -180,17 +184,18 @@ export function progressiveHighlight(source: readonly string[], language: string
  * The code's lines in tokens of both themes, or `undefined` when it is shown plain (an unknown language,
  * code past the limits, or a grammar that failed to load or run).
  */
-export async function highlight(code: string, language: string): Promise<HighlightedLines | undefined> {
-  if (!canHighlight(language) || tooLarge(code)) return undefined;
-  const id = key(code, language);
-  const hit = cache.get(id);
+export async function highlight(code: string, language: string, wanted?: () => boolean): Promise<HighlightedLines | undefined> {
+  if (!canHighlight(language) || !withinHighlightBudget(code) || (wanted && !wanted())) return undefined;
+  const hit = peekHighlight(code, language);
   if (hit) return hit;
   try {
-    const document = progressiveHighlight(code.split("\n"), language);
-    await document.upTo(Infinity);
+    const source = code.split("\n");
+    const document = progressiveHighlight(source, language);
+    await document.upTo(Infinity, wanted);
     const { lines } = document;
+    if (lines.length !== source.length || (wanted && !wanted())) return undefined;
     if (code.length <= CACHE_CHARS) {
-      cache.set(id, lines);
+      cache.set(key(code, language), lines);
       if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value as string);
     }
     return lines;

@@ -53,6 +53,7 @@ export type InspectorLabels = Omit<
   | "full"
   | "fullDescription"
   | "maxSteps"
+  | "maxStepsDefault"
   | "runtime"
   | "workingMemory"
   | "softBudget"

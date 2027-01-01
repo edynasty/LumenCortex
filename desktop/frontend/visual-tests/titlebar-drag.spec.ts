@@ -30,10 +30,10 @@ function emitMenuCommand(page: Page, command: string) {
 }
 
 async function openSession(page: Page, title: string) {
-  const row = page.locator(".sidebar").getByText(title, { exact: true }).first();
+  const row = page.locator(".sidebar .side-row.is-thread", { hasText: title }).first();
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
-  await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
+  await expect(page.locator('.lc-window > .toolbar [role="tab"][aria-selected="true"]')).toContainText(title);
   // A closing drawer keeps its rows mounted during exit. Wait before the next visibility check.
   await expect(page.locator(".drawer.drawer-start")).toBeHidden();
 }

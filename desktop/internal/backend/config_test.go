@@ -874,14 +874,14 @@ func TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider(t *testin
 	}
 
 	globalBefore := readFile(t, configPath)
-	if _, err := r.TrustWorkspace("sha256:stale"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+	if _, err := r.TrustWorkspace("sha256:stale", r.Generation()); !isHostCode(err, hostapi.CodePreconditionFailed) {
 		t.Fatalf("stale digest: %v, want PRECONDITION_FAILED", err)
 	}
 	if readFile(t, configPath) != globalBefore {
 		t.Fatal("a conflicting trust changed the global file")
 	}
 
-	trusted, err := r.TrustWorkspace(state.GlobalDigest)
+	trusted, err := r.TrustWorkspace(state.GlobalDigest, r.Generation())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,14 +907,14 @@ func TestTrustWorkspaceWritesCanonicalEntryAndEnablesWorkspaceProvider(t *testin
 		t.Fatalf("modelRef=%q auth=%v model=%v requests=%d", done.ModelRef, wsAuth.Load(), wsModel.Load(), wsRequests.Load())
 	}
 
-	again, err := r.TrustWorkspace(trusted.GlobalDigest)
+	again, err := r.TrustWorkspace(trusted.GlobalDigest, r.Generation())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !again.Trusted || again.GlobalDigest != trusted.GlobalDigest {
 		t.Fatalf("trusting a trusted workspace rewrote the file: %q vs %q", again.GlobalDigest, trusted.GlobalDigest)
 	}
-	if _, err := newTestRuntime(t).TrustWorkspace(""); !errors.Is(err, ErrNoWorkspace) {
+	if _, err := newTestRuntime(t).TrustWorkspace("", 0); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("err=%v, want ErrNoWorkspace", err)
 	}
 }
@@ -930,7 +930,7 @@ func TestTrustWorkspaceCreatesGlobalFileWhenMissing(t *testing.T) {
 	if state.GlobalDigest != "" {
 		t.Fatalf("digest=%q, a missing file has an empty digest", state.GlobalDigest)
 	}
-	trusted, err := r.TrustWorkspace(state.GlobalDigest)
+	trusted, err := r.TrustWorkspace(state.GlobalDigest, r.Generation())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1078,7 +1078,7 @@ func TestTrustThroughSymlinkStoresCanonicalPath(t *testing.T) {
 	if state.Trusted {
 		t.Fatal("trusted before trust")
 	}
-	if state, err = r.TrustWorkspace(state.GlobalDigest); err != nil {
+	if state, err = r.TrustWorkspace(state.GlobalDigest, r.Generation()); err != nil {
 		t.Fatal(err)
 	}
 	global := readFile(t, configPath)

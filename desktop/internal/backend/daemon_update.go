@@ -83,7 +83,11 @@ func (d *daemonConn) updateTarget(ctx context.Context) (updateTarget, error) {
 	}
 	target.endpoint = live.Endpoint
 	if target.token == "" {
-		target.token = d.loadRecord().Token
+		record, err := d.readRecord()
+		if err != nil {
+			return target, err
+		}
+		target.token = record.Token
 	}
 	if control != nil {
 		target.version = control.Handshake().ProductVersion

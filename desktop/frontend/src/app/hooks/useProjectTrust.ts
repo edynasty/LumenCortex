@@ -8,7 +8,7 @@ type Options = {
 };
 
 /** The two entries to trusting the project: one that reports a failure to the app, one that shows it in place. */
-export function useProjectTrust({ trustWorkspace, reloadAgents, setError }: Options): Pick<WorkspaceViewProps, "onTrustWorkspace" | "onTrustFromTerminal"> {
+export function useProjectTrust({ trustWorkspace, reloadAgents, setError }: Options): Pick<WorkspaceViewProps, "onTrustWorkspace" | "onTrustInline"> {
   // A trusted project's own agents join the catalog.
   const trust = async () => {
     const failure = await trustWorkspace();
@@ -17,6 +17,6 @@ export function useProjectTrust({ trustWorkspace, reloadAgents, setError }: Opti
   };
   return {
     onTrustWorkspace: () => void trust().then((failure) => { if (failure) setError(failure); }),
-    onTrustFromTerminal: trust,
+    onTrustInline: trust,
   };
 }

@@ -70,6 +70,12 @@ type entry struct {
 
 // list returns the copies of one session, or of all when session is "".
 func (s *Store) list(session string) ([]entry, error) {
+	return s.listMatching(session, "")
+}
+
+// listMatching narrows the entries materialized, not filesystem validation.
+// Read still observes every error the ordinary session listing would report.
+func (s *Store) listMatching(session, target string) ([]entry, error) {
 	dir, err := os.Lstat(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -84,15 +90,26 @@ func (s *Store) list(session string) ([]entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return collectCopies(s.dir, session, target, files)
+}
+
+// collectCopies preserves directory order, malformed-name filtering and all
+// eligible metadata lookups. A requested handle only limits result allocation.
+func collectCopies(dir, session, target string, files []os.DirEntry) ([]entry, error) {
 	var out []entry
 	for _, f := range files {
-		name := strings.Split(f.Name(), ".")
-		if len(name) != 3 || session != "" && name[0] != session || !handleRE.MatchString(name[1]) || !f.Type().IsRegular() {
+		owner, rest, ok := strings.Cut(f.Name(), ".")
+		if !ok || session != "" && owner != session {
+			continue
+		}
+		handle, suffix, ok := strings.Cut(rest, ".")
+		if !ok || strings.Contains(suffix, ".") || !handleRE.MatchString(handle) || !f.Type().IsRegular() {
 			continue
 		}
 		total := int64(-1)
-		if name[2] != partSuffix {
-			if total, err = strconv.ParseInt(name[2], 10, 64); err != nil {
+		if suffix != partSuffix {
+			var err error
+			if total, err = strconv.ParseInt(suffix, 10, 64); err != nil {
 				continue
 			}
 		}
@@ -103,7 +120,10 @@ func (s *Store) list(session string) ([]entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, entry{path: filepath.Join(s.dir, f.Name()), session: name[0], handle: name[1], total: total, size: info.Size(), modified: info.ModTime()})
+		if target != "" && handle != target {
+			continue
+		}
+		out = append(out, entry{path: filepath.Join(dir, f.Name()), session: owner, handle: handle, total: total, size: info.Size(), modified: info.ModTime()})
 	}
 	return out, nil
 }

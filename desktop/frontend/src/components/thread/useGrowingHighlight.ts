@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { canHighlight, progressiveHighlight, type HighlightedLines, type ProgressiveHighlight } from "../../lib/highlight";
+import { useEffect, useReducer, useRef } from "react";
+import { progressiveHighlight, type HighlightedLines, type ProgressiveHighlight } from "../../lib/highlight";
 
 type Growing = { language: string; source: string[]; document: ProgressiveHighlight };
 
@@ -8,25 +8,31 @@ type Growing = { language: string; source: string[]; document: ProgressiveHighli
  * is read twice. The last line, still open, has none. What is there stays when the writing ends, until the
  * finished block has its colours.
  */
-export function useGrowingHighlight(lines: readonly string[], language: string, writing: boolean): HighlightedLines | undefined {
+export function useGrowingHighlight(lines: readonly string[], language: string | undefined, writing: boolean): HighlightedLines | undefined {
   const growing = useRef<Growing>();
-  const [, setDone] = useState(0);
+  const [, redraw] = useReducer((revision: number) => revision + 1, 0);
+  const complete = lines.length - 1;
+  const previous = growing.current;
+  // A replacement at the same position must never paint the previous answer's text.
+  const current = previous && previous.language === language && previous.source.length <= complete
+    && previous.source.every((line, index) => line === lines[index]) ? previous : undefined;
   useEffect(() => {
-    if (!writing || !canHighlight(language)) return;
-    let live = true;
-    let state = growing.current;
-    const complete = lines.length - 1;
-    // Another language is known only once the fence's first line is whole.
-    if (!state || state.language !== language || state.source.length > complete) {
+    if (!writing || !language || !complete) {
+      growing.current = undefined;
+      return;
+    }
+    let state = current;
+    if (!state) {
       const source: string[] = [];
       state = growing.current = { language, source, document: progressiveHighlight(source, language) };
     }
-    if (state.source.length === complete) return;
-    for (let index = state.source.length; index < complete; index += 1) state.source.push(lines[index]);
-    const { document } = state;
-    // A grammar that fails to load leaves the code plain.
-    document.upTo(Infinity).then(() => { if (live) setDone(document.lines.length); }, () => undefined);
+    const { source, document } = state;
+    if (document.lines.length === complete) return;
+    for (let index = source.length; index < complete; index += 1) source.push(lines[index]);
+    // Rejoin pending work even when only the open line changed and the previous effect was cancelled.
+    let live = true;
+    document.upTo(complete - 1, () => live).then(() => { if (live) redraw(); }, () => undefined);
     return () => { live = false; };
   }, [lines, language, writing]);
-  return growing.current?.document.lines;
+  return current?.document.lines.length ? current.document.lines : undefined;
 }

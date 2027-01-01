@@ -132,6 +132,7 @@ export function WorkspaceView(props: Props) {
       onLocaleChange={props.onLocaleChange}
       onThemePreferenceChange={props.onThemePreferenceChange}
       onTrust={props.onTrustWorkspace}
+      onTrustInline={props.onTrustInline}
       onConfigChanged={props.onConfigChanged}
       onDaemonRestarted={props.onDaemonRestarted}
       onError={props.onError}
@@ -183,7 +184,7 @@ export function WorkspaceView(props: Props) {
       ide={ide}
       ideDebug={debug}
       panel={panel}
-      terminalTrust={{ trusted: props.config.trusted, trusting: props.trusting, onTrust: props.onTrustFromTerminal }}
+      terminalTrust={{ trusted: props.config.trusted, trusting: props.trusting, onTrust: props.onTrustInline }}
       debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation, onOpenTimeline: openTimeline }}
       debugAgents={{ activeRunIds: nativeRuns, sessions: props.sessions }}
       route={route}
@@ -213,6 +214,7 @@ export function WorkspaceView(props: Props) {
           onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}
+          trusted={props.config.workspace === workspace && workspace ? props.config.trusted : undefined}
           onOpenFile={(path) => void ideNav.navigate({ checkoutKey: "", path })}
           onOpenProviders={openProviders}
           onClose={closeAuxiliary}

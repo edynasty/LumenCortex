@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { bridge } from "./bridge";
 import type { ContextGraphView } from "./context-evidence-types";
+import { isWorkspaceUntrusted } from "./region-error";
 
 const MAX_SESSIONS = 8;
 
@@ -36,7 +37,7 @@ const inflight = new Map<string, Promise<void>>();
 const again = new Set<string>();
 const listeners = new Set<() => void>();
 
-let owner = { workspace: "", generation: 0 };
+let owner: { workspace: string; generation: number; trusted?: boolean } = { workspace: "", generation: 0 };
 /**
  * Advances with every owner change. A read remembers the epoch it was made in and writes nothing
  * once it differs, so A -> B -> A never revives what was read for the first A.
@@ -70,8 +71,11 @@ function read(sessionId: string, mine: number): Promise<void> {
       if (mine === epoch) put(sessionId, { graph, loading: false });
     },
     (cause) => {
-      console.warn("GetContextGraph failed", cause); // consumers show the class, never the raw text
-      if (mine === epoch) put(sessionId, { ...(entries.get(sessionId) ?? EMPTY), error: cause ?? "error", loading: false });
+      if (mine !== epoch) return;
+      // A refusal revokes the last good snapshot too, including the thread's shared whisper.
+      const untrusted = isWorkspaceUntrusted(cause);
+      if (!untrusted) console.warn("GetContextGraph failed", cause);
+      put(sessionId, { ...(untrusted ? EMPTY : entries.get(sessionId)), error: cause ?? "error", loading: false });
     },
   ).then(() => {
     if (mine === epoch && again.delete(sessionId)) return read(sessionId, mine);
@@ -84,7 +88,7 @@ function read(sessionId: string, mine: number): Promise<void> {
  * one more read follows it (however many ask meanwhile), and the promise settles after both.
  */
 export function loadContextGraph(sessionId: string, changed = false): Promise<void> {
-  if (!sessionId) return Promise.resolve();
+  if (!sessionId || owner.trusted === false) return Promise.resolve();
   const running = inflight.get(sessionId);
   if (running) {
     if (changed) again.add(sessionId);
@@ -106,9 +110,9 @@ export function contextGraphEntry(sessionId: string): ContextGraphEntry {
  * Makes `workspace` at `generation` the owner of every snapshot. A change forgets every snapshot,
  * pending follow-up and focus of the previous owner; its reads still on their way are dropped.
  */
-export function setContextGraphOwner(workspace: string, generation = 0) {
-  if (owner.workspace === workspace && owner.generation === generation) return;
-  owner = { workspace, generation };
+export function setContextGraphOwner(workspace: string, generation = 0, trusted?: boolean) {
+  if (owner.workspace === workspace && owner.generation === generation && owner.trusted === trusted) return;
+  owner = { workspace, generation, trusted };
   epoch += 1;
   entries.clear();
   inflight.clear();
@@ -121,8 +125,8 @@ export function setContextGraphOwner(workspace: string, generation = 0) {
  * Publishes the window's workspace owner to the store. A layout effect: it runs before any consumer's
  * effect of the same commit can read, so a first read is never asked for the previous owner.
  */
-export function useContextGraphOwner(workspace: string, generation: number | undefined) {
-  useLayoutEffect(() => setContextGraphOwner(workspace, generation ?? 0), [workspace, generation]);
+export function useContextGraphOwner(workspace: string, generation: number | undefined, trusted?: boolean) {
+  useLayoutEffect(() => setContextGraphOwner(workspace, generation, trusted), [workspace, generation, trusted]);
 }
 
 function currentEpoch() {

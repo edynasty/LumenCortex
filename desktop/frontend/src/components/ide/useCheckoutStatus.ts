@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { GitStatus } from "../../types";
 import { decorations, splitChanges } from "../../workbench/ide/git-status";
 import type { CheckoutEndpoint } from "./checkout-endpoint";
@@ -32,12 +32,17 @@ export function useCheckoutStatus(workspace: string, endpoint: CheckoutEndpoint,
   const [revision, setRevision] = useState(0);
   // Answers for an earlier project or checkout, or older than the newest request, are dropped.
   const latest = useRef(0);
+  const active = useRef<CheckoutEndpoint>();
 
   const refresh = useCallback(async () => {
+    // A Git action may settle after its original checkout is no longer in front.
+    // Refresh the committed view, not the endpoint held by that action's render.
+    const current = active.current;
+    if (!current) return;
     const request = ++latest.current;
     setLoading(true);
     try {
-      const next = await endpoint.git.status();
+      const next = await current.git.status();
       if (request !== latest.current) return;
       setStatus(next);
       setError("");
@@ -50,19 +55,20 @@ export function useCheckoutStatus(workspace: string, endpoint: CheckoutEndpoint,
         setRevision((value) => value + 1);
       }
     }
-  }, [endpoint]);
+  }, []);
 
-  useEffect(() => {
-    latest.current += 1;
+  useLayoutEffect(() => {
+    active.current = workspace ? endpoint : undefined;
     setStatus(null);
     setError("");
     setLoading(false);
+    return () => { active.current = undefined; ++latest.current; };
   }, [workspace, endpoint]);
 
   const answered = status !== null || error !== "";
   useEffect(() => {
     if (enabled && workspace && !answered && !loading) void refresh();
-  }, [enabled, workspace, answered, loading, refresh]);
+  }, [enabled, workspace, endpoint, answered, loading, refresh]);
 
   useEffect(() => {
     if (!enabled || !workspace) return;

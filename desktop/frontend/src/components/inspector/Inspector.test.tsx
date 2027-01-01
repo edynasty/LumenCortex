@@ -4,6 +4,10 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { Inspector } from "./Inspector";
+import { WorkspaceInspector } from "./WorkspaceInspector";
+
+const bridge = vi.hoisted(() => ({ taskState: vi.fn(), contextGraph: vi.fn(), sessionContextWindow: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ bridge }));
 
 const labels = copy.en;
 
@@ -54,6 +58,29 @@ const baseProps: ComponentProps<typeof Inspector> = {
 const pinButton = () => screen.getByRole("button", { name: labels.inspectorPin });
 
 describe("Inspector subject and pin (module-2-agents DESIGN §8)", () => {
+  it("keeps task controls and checkpoints but offers one trust action for both protected context reads", async () => {
+    const onTrustWorkspace = vi.fn();
+    const props = {
+      ...baseProps, tab: "window" as const, labels, modelPlaceholder: "", pressure: 0, checkpoints: [], workspace: "/work",
+      editsHere: () => true, configKey: "before", trusting: false, onTrustWorkspace,
+    };
+    bridge.taskState.mockResolvedValue({ state: { windowStartSeq: 0 } });
+    bridge.sessionContextWindow.mockResolvedValue({ sampleStatus: "no_answer" });
+    bridge.contextGraph.mockResolvedValue({ nodes: [], attention: [], links: [], stateVersion: 1, prunedThrough: 0 });
+    const { rerender } = render(<WorkspaceInspector {...props} trusted={false} />);
+    expect(await screen.findByText(labels.taskWindowFull)).toBeVisible();
+    expect(screen.getByText(labels.inspectorNoCheckpoints)).toBeVisible();
+    expect(screen.getByText(labels.ctxTrustRequired)).toBeVisible();
+    expect(bridge.sessionContextWindow).not.toHaveBeenCalled();
+    expect(bridge.contextGraph).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: labels.mcpTrustWorkspace }));
+    expect(onTrustWorkspace).toHaveBeenCalledTimes(1);
+    rerender(<WorkspaceInspector {...props} trusted configKey="after" />);
+    expect(await screen.findByText(labels.ctxWindowNoAnswer)).toBeVisible();
+    expect(await screen.findByText(labels.ctxEmpty)).toBeVisible();
+    expect(screen.queryByText(labels.ctxTrustRequired)).toBeNull();
+  });
+
   it("has no pin while its subject is the project", () => {
     render(<Inspector {...baseProps} selectedSessionId="" />);
     expect(screen.queryByRole("button", { name: labels.inspectorPin })).toBeNull();

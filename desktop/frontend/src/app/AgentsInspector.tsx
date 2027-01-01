@@ -82,6 +82,7 @@ export function AgentsInspector(props: Props) {
       subject={subjectSession && { title: sessionUI(subjectSession).title, pinned: subject.pinned, elsewhere: subject.elsewhere }}
       busy={props.busy}
       configKey={props.configKey}
+      trusted={props.trusted}
       trusting={props.trusting}
       labels={labels}
       onTabChange={props.onInspectorTabChange}

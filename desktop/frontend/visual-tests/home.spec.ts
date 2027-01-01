@@ -19,8 +19,8 @@ type Shape = {
 
 /** A final answer whose first line is far wider than the row's free space: the situation that must give way. */
 const FINAL = "The provider configuration loader now resolves project scopes before global ones, and the migration keeps every existing catalog entry";
-/** About 440px at this font: wider than 60% of a 664px row (398px), narrower than its 475px of free space. */
-const LONG_TITLE = "Refactor the provider configuration loader so that project scopes resolve";
+/** About 460–480px across macOS and Linux fonts: wider than 60% of the ~712px row (427px), narrower than its free space. */
+const LONG_TITLE = "Refactor the provider configuration loader so that project scopes resolve first";
 
 const SHAPES: Shape[] = [
   { title: LONG_TITLE, status: "completed" },

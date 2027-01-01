@@ -2,6 +2,7 @@ export type RuntimeNoticeCopy = Record<
   | "originToolInterrupted"
   | "originToolInterruptedBody"
   | "originCompletionBlocked"
+  | "originRepeatedSteps"
   | "originResume"
   | "originTurn"
   | "originImported"
@@ -23,6 +24,8 @@ export function runtimeNotice(labels: RuntimeNoticeCopy, origin: string, content
       return { title: labels.originToolInterrupted, body: labels.originToolInterruptedBody };
     case "completion_blocked":
       return { title: labels.originCompletionBlocked, body: content };
+    case "repeated_steps":
+      return { title: labels.originRepeatedSteps, body: "" };
     case "resume":
       return { title: labels.originResume, body: content };
     case "turn":

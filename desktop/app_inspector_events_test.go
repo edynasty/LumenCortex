@@ -153,6 +153,37 @@ func TestWatchSessionEventsForwardsTheThreadsRunAndStopsOnSwitch(t *testing.T) {
 	}
 }
 
+func TestWatchSessionEventsReplacesEndedStreamAndIgnoresLateClose(t *testing.T) {
+	provider := newScriptedProvider(t, "after reset")
+	baselineHome(t, provider.catalog())
+	app := baselineApp(t, canonicalTempDir(t))
+	events := recordRuntimeEvents(app)
+	session, err := app.CreateSession("recover a watch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WatchSessionEvents(session.ID); err != nil {
+		t.Fatal(err)
+	}
+	app.watch.mu.Lock()
+	stream, gen := app.watch.active, app.watch.ownerGen
+	app.watch.mu.Unlock()
+	ended := backend.HubEventNotice{SessionID: session.ID, Closed: true, Reset: true, End: backend.HubEndResync}
+	app.emitWatched(t.Context(), stream, gen, ended)
+	if !hasRuntimeEvent(events(), session.ID, "watch.resync") {
+		t.Fatal("the page was not told to rebuild from Core")
+	}
+	if err := app.WatchSessionEvents(session.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "recovery tail", func() bool { return hasRuntimeEvent(events(), session.ID, "watch.refresh") })
+	app.emitWatched(t.Context(), stream, gen, ended)
+	if _, err := app.StartAgent(session.ID, backend.AgentConfig{Policy: "read-only", MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "run on replacement stream", func() bool { return hasRuntimeEvent(events(), session.ID, "run.stopped") })
+}
+
 // recordRuntimeEvents collects what the App forwards as runtime:event.
 func recordRuntimeEvents(app *App) func() []runtimeEvent {
 	var mu sync.Mutex

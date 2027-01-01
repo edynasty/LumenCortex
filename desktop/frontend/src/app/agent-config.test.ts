@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { buildAgentConfig, composeFollowUpInput } from "./agent-config";
 
 describe("turn mapping", () => {
+  it("leaves the run length to Core without removing the per-step tool budget", () => {
+    const config = buildAgentConfig(undefined, "workspace", 0);
+    expect(config).not.toHaveProperty("maxSteps");
+    expect(config.maxToolCallsPerStep).toBe(8);
+  });
+
   it("names the agent and keeps the user's policy and delegation grant unchanged", () => {
     expect(buildAgentConfig("test/a", "full", 24, "isolated", "reviewer", "high")).toEqual({
       modelRef: "test/a",

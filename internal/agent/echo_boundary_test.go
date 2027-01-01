@@ -15,7 +15,7 @@ func TestEchoOutlivesRuntimeRows(t *testing.T) {
 	for origin, keeps := range map[string]bool{
 		protocol.OriginDeadline: true, protocol.OriginRuntimeNotice: true, protocol.OriginJobs: true,
 		protocol.OriginCompletionBlocked: true, protocol.OriginTaskResult: true, protocol.OriginNotebook: true,
-		protocol.OriginKnowledge: true, protocol.OriginWorkerMessage: true,
+		protocol.OriginKnowledge: true, protocol.OriginWorkerMessage: true, protocol.OriginRepeatedSteps: true,
 		"": false, protocol.OriginSteer: false, protocol.OriginTurn: false, protocol.OriginResume: false,
 		protocol.OriginImported: false, protocol.OriginImportedNotice: false, protocol.OriginImportedMarker: false,
 	} {

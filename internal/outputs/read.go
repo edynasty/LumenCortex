@@ -58,7 +58,7 @@ func (s *Store) Read(session, handle string, q Query) (Page, error) {
 	if !sessionRE.MatchString(session) || !handleRE.MatchString(handle) {
 		return Page{}, ErrUnavailable
 	}
-	entries, err := s.list(session)
+	entries, err := s.listMatching(session, handle)
 	if err != nil {
 		return Page{}, err
 	}

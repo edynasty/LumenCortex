@@ -5,6 +5,7 @@ const labels: RuntimeNoticeCopy = {
   originToolInterrupted: "Tool call interrupted",
   originToolInterruptedBody: "The run ended before this tool call's result was saved.",
   originCompletionBlocked: "Completion blocked",
+  originRepeatedSteps: "Repeated tool results",
   originResume: "Run resumed",
   originTurn: "New turn",
   originImported: "History imported from another runtime",

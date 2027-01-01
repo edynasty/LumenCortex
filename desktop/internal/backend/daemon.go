@@ -104,6 +104,8 @@ type daemonConn struct {
 	execTransport  *hostclient.IPCTransport
 	control        *hostclient.Client
 	controlEpoch   string // opaque, replaced on each successful dial
+	identity       uint64 // stable across redials and namespace rotations with the same credential
+	probe          *daemonProbe
 	endpoint       daemonEndpoint
 	record         daemonClientRecord
 	companion      daemonBuild
@@ -244,7 +246,7 @@ func (d *daemonConn) ensureLocked(ctx context.Context) error {
 	}
 	d.endpoint, d.companion = ensured.Endpoint, ensured.Companion
 	d.started, d.verified = ensured.Started, ensured.VerifiedDefault
-	if err := d.dialLocked(ctx); err != nil {
+	if err := d.dialLocked(ctx, true); err != nil {
 		return err
 	}
 	if d.managed && d.restartReason == "" {
@@ -255,56 +257,78 @@ func (d *daemonConn) ensureLocked(ctx context.Context) error {
 
 // A handshake describes the owner's grants. It is not authorization to repair
 // a partial client by replacing its grants (including any private grants).
-func (d *daemonConn) dialLocked(ctx context.Context) error {
-	envToken := os.Getenv(daemonTokenEnv)
-	if envToken != "" {
-		d.record = daemonClientRecord{Token: envToken}
-	} else if d.record.Token == "" {
-		d.record = d.loadRecord()
+func (d *daemonConn) dialLocked(ctx context.Context, allowRegister bool) error {
+	if token := os.Getenv(daemonTokenEnv); token != "" {
+		return d.dialRecordLocked(ctx, daemonClientRecord{Token: token})
 	}
-	for attempt := 0; ; attempt++ {
-		if d.record.Token == "" {
-			if envToken != "" {
-				return errors.New("daemon session: the supplied daemon token is empty")
-			}
-			if err := d.registerLocked(ctx); err != nil {
+	// Another client can update the file while Desktop is open. Prefer its
+	// identity (and private grants) to both RAM and a default registration.
+	record, err := d.readRecord()
+	if err != nil {
+		return err
+	}
+	if record.Token != "" {
+		err = d.dialRecordLocked(ctx, record)
+		if !isHostCode(err, hostapi.CodeNotAuthenticated) {
+			return err
+		}
+		next, readErr := d.readRecord()
+		if readErr != nil {
+			return readErr
+		}
+		if next.Token != "" && next.Token != record.Token {
+			err = d.dialRecordLocked(ctx, next)
+			if !isHostCode(err, hostapi.CodeNotAuthenticated) {
 				return err
 			}
 		}
-		t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.endpoint.SocketPath, Token: d.record.Token, CallTimeout: daemonCallTimeout})
-		if err != nil {
-			return err
-		}
-		c, err := hostclient.Dial(ctx, t, hostClientName, HostClientVersion)
-		if err != nil {
-			t.Close()
-			if isHostCode(err, hostapi.CodeNotAuthenticated) && envToken == "" && attempt == 0 {
-				d.record = daemonClientRecord{} // revoked or another state directory: register afresh
-				continue
-			}
-			return err
-		}
-		if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID {
-			t.Close()
-			return hostapi.NewError(hostapi.CodeUnavailable, "daemon instance changed during connection")
-		}
-		execT, err := d.dialExecution(ctx)
-		if err != nil {
-			t.Close()
-			return err
-		}
-		d.transport, d.execTransport, d.control = t, execT, c
-		d.controlEpoch = rand.Text()
-		return nil
+		record = next
 	}
+	if !allowRegister {
+		return hostapi.NewError(hostapi.CodeNotAuthenticated, "no valid Desktop client is available")
+	}
+	record, err = d.registerLocked(ctx, record)
+	if err != nil {
+		return err
+	}
+	return d.dialRecordLocked(ctx, record)
+}
+
+// Publish both transports and the credential they actually used in one epoch.
+func (d *daemonConn) dialRecordLocked(ctx context.Context, record daemonClientRecord) error {
+	t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.endpoint.SocketPath, Token: record.Token, CallTimeout: daemonCallTimeout})
+	if err != nil {
+		return err
+	}
+	c, err := hostclient.Dial(ctx, t, hostClientName, HostClientVersion)
+	if err != nil {
+		t.Close()
+		return err
+	}
+	if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID {
+		t.Close()
+		return hostapi.NewError(hostapi.CodeUnavailable, "daemon instance changed during connection")
+	}
+	execT, err := d.dialExecution(ctx, record.Token)
+	if err != nil {
+		t.Close()
+		return err
+	}
+	d.closeTransportsLocked()
+	d.transport, d.execTransport, d.control = t, execT, c
+	if d.record.Token != record.Token {
+		d.identity++
+	}
+	d.record, d.controlEpoch = record, rand.Text()
+	return nil
 }
 
 // dialExecution opens the execution transport with the same identity and handshakes it at once: the
 // transport sends the negotiated Host API version only after its own handshake, so an unhandshaken
 // one would be answered as a pre-1.6 client. The same client against the same daemon negotiates the
 // same version as the control connection dialed just before.
-func (d *daemonConn) dialExecution(ctx context.Context) (*hostclient.IPCTransport, error) {
-	t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.endpoint.SocketPath, Token: d.record.Token, CallTimeout: daemonExecutionCallTimeout})
+func (d *daemonConn) dialExecution(ctx context.Context, token string) (*hostclient.IPCTransport, error) {
+	t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: d.endpoint.SocketPath, Token: token, CallTimeout: daemonExecutionCallTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -325,50 +349,85 @@ func (d *daemonConn) closeTransportsLocked() {
 	d.transport.Close()
 	d.execTransport.Close()
 	d.control, d.transport, d.execTransport = nil, nil, nil
+	d.probe = nil
 }
 
-func (d *daemonConn) registerLocked(ctx context.Context) error {
+func (d *daemonConn) registerLocked(ctx context.Context, previous daemonClientRecord) (daemonClientRecord, error) {
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
+		return daemonClientRecord{}, err
 	}
 	id := "lumencortex-desktop-" + hex.EncodeToString(suffix[:])
 	out, err := d.cli(ctx, []string{"daemon", "client", "register"}, "--principal", hostPrincipal, "--client-id", id,
 		"--policy", "full", "--delegation", "isolated", "--grants", strings.Join(desktopDaemonGrants(), ","))
 	if err != nil {
-		return err
+		return daemonClientRecord{}, err
 	}
 	var view struct {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(out, &view); err != nil || view.Token == "" {
-		return errors.New("daemon session: client registration returned no token")
+		return daemonClientRecord{}, errors.New("daemon session: client registration returned no token")
 	}
-	d.record = daemonClientRecord{ClientID: id, Token: view.Token}
-	return d.saveRecord()
+	return d.saveRecord(previous, daemonClientRecord{ClientID: id, Token: view.Token})
 }
 
-func (d *daemonConn) loadRecord() daemonClientRecord {
-	var rec daemonClientRecord
-	if raw, err := os.ReadFile(d.file); err == nil {
-		_ = json.Unmarshal(raw, &rec)
+func (d *daemonConn) readRecord() (daemonClientRecord, error) {
+	raw, err := os.ReadFile(d.file)
+	if os.IsNotExist(err) {
+		return daemonClientRecord{}, nil
 	}
-	return rec
-}
-
-func (d *daemonConn) saveRecord() error {
-	if err := os.MkdirAll(filepath.Dir(d.file), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(d.record)
 	if err != nil {
-		return err
+		return daemonClientRecord{}, err
 	}
-	tmp := d.file + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	var rec daemonClientRecord
+	if json.Unmarshal(raw, &rec) != nil || rec.Token == "" {
+		return daemonClientRecord{}, errors.New("daemon session: invalid Desktop client record")
 	}
-	return os.Rename(tmp, d.file)
+	return rec, nil
+}
+
+// Registration runs an external process. Publish only against the rejected snapshot;
+// a record supplied by the owner during registration always takes precedence.
+func (d *daemonConn) saveRecord(previous, next daemonClientRecord) (daemonClientRecord, error) {
+	var empty daemonClientRecord
+	dir := filepath.Dir(d.file)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return empty, err
+	}
+	f, err := os.CreateTemp(dir, ".desktop-client-*")
+	if err != nil {
+		return empty, err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(next)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return empty, err
+	}
+	if previous.Token == "" {
+		// First writer wins even when two windows first connect together.
+		if err := os.Link(f.Name(), d.file); err != nil {
+			if os.IsExist(err) {
+				return d.readRecord()
+			}
+			return empty, err
+		}
+		return next, nil
+	}
+	current, err := d.readRecord()
+	if err != nil {
+		return empty, err
+	}
+	if current != previous {
+		if current.Token == "" {
+			return empty, hostapi.NewError(hostapi.CodeNotAuthenticated, "Desktop client record removed during registration")
+		}
+		return current, nil
+	}
+	return next, os.Rename(f.Name(), d.file)
 }
 
 // current is the connected control client, or nil. It never starts the daemon.
@@ -378,26 +437,91 @@ func (d *daemonConn) current() *hostclient.Client {
 	return d.control
 }
 
-// live is the connected control client while the daemon it was dialed to still answers. It starts and
-// dials nothing: work the user did not ask for leaves a daemon the user stopped alone.
+// A burst of project polls shares one health check per control connection.
+// The individual workspace.describe calls remain authoritative on every poll.
+const projectHealthTTL = time.Second
+
+type daemonProbe struct {
+	control *hostclient.Client
+	done    chan struct{}
+	expires time.Time
+	err     error
+}
+
+// live starts nothing. A cancelled reader cannot cancel another project's check.
 func (d *daemonConn) live(ctx context.Context) (*hostclient.Client, daemonEndpoint, error) {
 	if d.initErr != nil {
 		return nil, daemonEndpoint{}, d.initErr
 	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, daemonEndpoint{}, err
+		}
+		d.mu.Lock()
+		control, endpoint, probe := d.control, d.endpoint, d.probe
+		if control == nil {
+			d.mu.Unlock()
+			return nil, daemonEndpoint{}, hostapi.NewError(hostapi.CodeUnavailable, "the background service is not connected")
+		}
+		if probe != nil && probe.control == control {
+			if time.Now().Before(probe.expires) {
+				d.mu.Unlock()
+				return control, endpoint, nil
+			}
+			if probe.expires.IsZero() {
+				d.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return nil, daemonEndpoint{}, ctx.Err()
+				case <-probe.done:
+					if probe.err != nil {
+						return nil, daemonEndpoint{}, probe.err
+					}
+					continue // use the completed probe only if its connection still owns it
+				}
+			}
+		}
+		probe = &daemonProbe{control: control, done: make(chan struct{})}
+		d.probe = probe
+		d.mu.Unlock()
+		health, err := control.DaemonHealth(ctx)
+		if err == nil && health.ServerInstanceID != endpoint.ServerInstanceID {
+			err = hostapi.NewError(hostapi.CodeUnavailable, "the background service was replaced")
+		}
+		d.mu.Lock()
+		current := d.probe == probe && d.control == control
+		if current {
+			if err == nil {
+				probe.expires = time.Now().Add(projectHealthTTL)
+			} else {
+				d.probe = nil
+				if ctx.Err() == nil {
+					probe.err = err // share a failure in flight, never cache it
+				}
+			}
+		}
+		close(probe.done)
+		d.mu.Unlock()
+		if !current {
+			continue
+		}
+		if err != nil {
+			return nil, daemonEndpoint{}, err
+		}
+		return control, endpoint, nil
+	}
+}
+
+// A read-only poll may adopt an already registered replacement identity, never
+// start a stopped daemon or create a new client. Concurrent failures redial once.
+func (d *daemonConn) refreshIdentity(ctx context.Context, stale *hostclient.Client) error {
 	d.mu.Lock()
-	control, endpoint := d.control, d.endpoint
-	d.mu.Unlock()
-	if control == nil {
-		return nil, daemonEndpoint{}, hostapi.NewError(hostapi.CodeUnavailable, "the background service is not connected")
+	defer d.mu.Unlock()
+	if d.control != stale || stale == nil {
+		return nil
 	}
-	health, err := control.DaemonHealth(ctx)
-	if err != nil {
-		return nil, daemonEndpoint{}, err
-	}
-	if health.ServerInstanceID != endpoint.ServerInstanceID {
-		return nil, daemonEndpoint{}, hostapi.NewError(hostapi.CodeUnavailable, "the background service was replaced")
-	}
-	return control, endpoint, nil
+	d.probe = nil
+	return d.dialLocked(ctx, false)
 }
 
 // close drops the connection; the daemon and everything it admitted keep running (LIFE-01).
@@ -513,19 +637,62 @@ type daemonAttachment struct {
 	WorkspaceID      string `json:"workspaceId"`
 	AttachmentID     string `json:"attachmentId"`
 	DBIncarnation    string `json:"dbIncarnation,omitempty"`
+	owner            workspacePeer
+}
+
+// The connection that admitted workspace.open owns its release. Neither a
+// redial nor a concurrent settings read may splice in a different transport.
+type workspacePeer struct {
+	control  *hostclient.Client
+	instance string
+	epoch    string
+	identity uint64
+}
+
+func (d *daemonConn) peerLocked() workspacePeer {
+	return workspacePeer{control: d.control, instance: d.endpoint.ServerInstanceID, epoch: d.controlEpoch, identity: d.identity}
+}
+
+func (d *daemonConn) workspacePeer(ctx context.Context, asked bool) (workspacePeer, error) {
+	connect := d.live
+	if asked {
+		connect = d.client
+	}
+	c, _, err := connect(ctx)
+	if err != nil {
+		return workspacePeer{}, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c != d.control {
+		return workspacePeer{}, hostapi.NewError(hostapi.CodeUnavailable, "daemon connection changed")
+	}
+	return d.peerLocked(), nil
+}
+
+func (p workspacePeer) attachment(view hostapi.WorkspaceOpenView) daemonAttachment {
+	return daemonAttachment{ServerInstanceID: p.instance, WorkspaceID: view.Workspace.WorkspaceID,
+		AttachmentID: view.AttachmentID, DBIncarnation: view.DBIncarnation, owner: p}
+}
+
+func (p workspacePeer) owns(a daemonAttachment) bool {
+	return a.ServerInstanceID == p.instance && a.owner.epoch == p.epoch
 }
 
 // openDaemonHostAdapter serves one attached workspace through the shared daemon transport.
-func openDaemonHostAdapter(ctx context.Context, d *daemonConn, view hostapi.WorkspaceView) (*hostAdapter, error) {
+func openDaemonHostAdapter(ctx context.Context, d *daemonConn, peer workspacePeer, view hostapi.WorkspaceView) (*hostAdapter, error) {
 	d.mu.Lock()
-	t, execT := d.transport, d.execTransport
+	t, execT, current := d.transport, d.execTransport, d.control == peer.control && d.controlEpoch == peer.epoch
 	d.mu.Unlock()
-	if t == nil || execT == nil {
+	if !current || t == nil || execT == nil {
 		return nil, hostapi.NewError(hostapi.CodeUnavailable, "the daemon connection closed")
 	}
 	client, err := hostclient.Dial(ctx, workspaceTransport{inner: t, exec: execT, view: view, conn: d}, hostClientName, HostClientVersion)
 	if err != nil {
 		return nil, err
+	}
+	if client.Handshake().ServerInstanceID != peer.instance || d.current() != peer.control {
+		return nil, hostapi.NewError(hostapi.CodeUnavailable, "daemon connection changed during attachment")
 	}
 	selected := client.Handshake().HostAPI
 	_, minor, _ := hostapi.ParseVersion(selected)
@@ -564,27 +731,128 @@ func (r *Runtime) daemonHost() (*hostAdapter, daemonAttachment, error) {
 	return r.daemonHostLocked()
 }
 
+// The window and each listed project can each have one unresolved workspace.open.
+// Always query its receipt, and replay only the original input and command ID.
+type pendingOpen struct {
+	peer    workspacePeer
+	path    string
+	command hostapi.IPCCommandMeta
+}
+
+func (o *pendingOpen) open(ctx context.Context, peer workspacePeer, path, op string) (hostapi.WorkspaceOpenView, error) {
+	cmd := newCommandMeta(peer.control, op)
+	view, err := peer.control.WorkspaceOpen(hostclient.WithCommand(ctx, cmd), hostapi.WorkspaceOpenRequest{Path: path})
+	if e, ok := hostapi.AsError(err); ok && e.Retry == hostapi.RetryAfterReconcile {
+		*o = pendingOpen{peer: peer, path: path, command: cmd}
+	}
+	return view, err
+}
+
+func (r *Runtime) settleLost(ctx context.Context, o *pendingOpen, peer workspacePeer, target string) (hostapi.WorkspaceOpenView, error) {
+	var empty hostapi.WorkspaceOpenView
+	if o.peer.control == nil {
+		return empty, nil
+	}
+	if o.peer.instance != peer.instance {
+		*o = pendingOpen{} // attachments never survive daemon replacement
+		return empty, nil
+	}
+	control := o.peer.control
+	// The receipt namespace is immutable; a new release uses the owner's current one.
+	sameOwner := peer.identity == o.peer.identity
+	if sameOwner {
+		control = peer.control
+	}
+	for {
+		receipt, err := control.CommandReceipt(ctx, hostapi.ReceiptRequest{CommandNamespace: o.command.CommandNamespace, CommandID: o.command.CommandID})
+		switch {
+		case isHostCode(err, hostapi.CodeNotFound), !sameOwner && isHostCode(err, hostapi.CodeNotAuthenticated):
+			// Not admitted, or Core released the retired client's attachments.
+		case err != nil:
+			// Pruned receipt history is not evidence that the open had no effect.
+			return empty, err
+		case receipt.Phase == hostapi.PhaseAdmitted:
+			if target != "" {
+				return empty, errors.New("the project is still being opened")
+			}
+			// Shutdown has no next poll. Give the original open the rest of
+			// the bounded release interval to finish, without resubmitting it.
+			select {
+			case <-ctx.Done():
+				return empty, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+				continue
+			}
+		case receipt.Phase == hostapi.PhaseRejected,
+			receipt.Phase == hostapi.PhaseSettled && (receipt.Outcome == hostapi.OutcomeFailed || receipt.Outcome == hostapi.OutcomeCancelled || receipt.Outcome == hostapi.OutcomeUnknown):
+			// A recorded refusal or terminal non-succeeded workspace.open never created a live
+			// attachment; clear it so subsequent opens are not permanently wedged.
+		case receipt.Outcome == hostapi.OutcomeSucceeded:
+			opened, err := control.WorkspaceOpen(hostclient.WithCommand(ctx, o.command), hostapi.WorkspaceOpenRequest{Path: o.path})
+			if isHostCode(err, hostapi.CodeNotFound) {
+				break // Core checked the original attachment; it no longer exists.
+			}
+			if err != nil {
+				return empty, err
+			}
+			if sameOwner && target != "" && sameDirectory(target, opened.Workspace.Path) {
+				*o = pendingOpen{}
+				return opened, nil
+			}
+			if target != "" {
+				// Cancelling the switch cannot undo the already recovered open.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), ReleaseTimeout)
+				defer cancel()
+			}
+			if err := r.releaseAttachment(ctx, o.peer.attachment(opened), peer.instance); err != nil {
+				return empty, err
+			}
+		default:
+			return empty, hostapi.NewError(hostapi.CodeOutcomeUnknown, "workspace.open has no confirmed result")
+		}
+		*o = pendingOpen{}
+		return empty, nil
+	}
+}
+
 // openDaemonWorkspace attaches to path in the daemon (workspace.open) and switches to it. The same
-// project on the same daemon instance is not re-attached. The previous attachment is released only
+// project on the same authenticated connection is not re-attached. The previous attachment is released only
 // (workspace.release): runs, terminals, language servers, debug sessions and MCP servers the daemon
 // admitted for it keep running (LIFE-01/02, TAB-01). The lifecycle lock is held by the caller.
 func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (WorkspaceState, error) {
-	control, endpoint, err := r.daemon.client(ctx)
+	peer, err := r.daemon.workspacePeer(ctx, true)
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	opened, err := r.settleLost(ctx, &r.lostOpen, peer, path)
 	if err != nil {
 		return WorkspaceState{}, err
 	}
 	r.mu.RLock()
 	current, open, attached := r.workspace, r.host != nil, r.attachment
 	r.mu.RUnlock()
-	if open && attached.ServerInstanceID == endpoint.ServerInstanceID && sameDirectory(path, current) {
-		return r.State(ctx)
+	if opened.AttachmentID == "" {
+		if open && peer.owns(attached) && sameDirectory(path, current) {
+			state, err := r.State(ctx)
+			if !isHostCode(err, hostapi.CodeNotAuthenticated) {
+				return state, err
+			}
+			if err := r.daemon.refreshIdentity(ctx, peer.control); err != nil {
+				return WorkspaceState{}, err
+			}
+			peer, err = r.daemon.workspacePeer(ctx, true)
+			if err != nil {
+				return WorkspaceState{}, err
+			}
+		}
+		opened, err = r.lostOpen.open(ctx, peer, path, "workspace-open")
 	}
-	opened, err := control.WorkspaceOpen(hostclient.WithCommand(ctx, newCommandMeta(control, "workspace-open")), hostapi.WorkspaceOpenRequest{Path: path})
 	// Only a definitive pre-attachment schema refusal can be retried. A lost workspace.open
 	// answer must be reconciled, never replayed as a new command. The fresh companion cannot
 	// trigger this recovery again, even when the database really is from a newer release.
 	if isHostCode(err, hostapi.CodeSchemaTooNew) {
-		replaced, recoverErr := r.daemon.recoverSchema(ctx, control, err)
+		replaced, recoverErr := r.daemon.recoverSchema(ctx, peer.control, err)
 		if replaced {
 			if open {
 				if err := r.reattachDaemonWorkspace(ctx); err != nil {
@@ -601,11 +869,11 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 	if err != nil {
 		return WorkspaceState{}, err
 	}
+	candidate := peer.attachment(opened)
 	release := func() {
-		_, _ = control.WorkspaceRelease(hostclient.WithCommand(context.WithoutCancel(ctx), newCommandMeta(control, "workspace-release")),
-			hostapi.WorkspaceReleaseRequest{Scope: hostclient.WorkspaceScope(opened.Workspace.WorkspaceID), AttachmentID: opened.AttachmentID})
+		r.releaseAttachment(context.WithoutCancel(ctx), candidate, peer.instance)
 	}
-	adapter, err := openDaemonHostAdapter(ctx, r.daemon, opened.Workspace)
+	adapter, err := openDaemonHostAdapter(ctx, r.daemon, peer, opened.Workspace)
 	if err != nil {
 		release()
 		return WorkspaceState{}, err
@@ -620,26 +888,38 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 	r.cancelCatalogRefreshesLocked()
 	r.host = adapter
 	r.workspace = state.Workspace
-	r.attachment = daemonAttachment{ServerInstanceID: endpoint.ServerInstanceID, WorkspaceID: opened.Workspace.WorkspaceID, AttachmentID: opened.AttachmentID, DBIncarnation: opened.DBIncarnation}
+	r.attachment = candidate
 	r.generation++
 	state.WorkspaceGeneration = r.generation
 	r.clearWorktreeInspections()
 	r.mu.Unlock()
-	r.releaseAttachment(context.WithoutCancel(ctx), previous, endpoint.ServerInstanceID)
+	r.releaseAttachment(context.WithoutCancel(ctx), previous, peer.instance)
 	return state, nil
 }
 
 // releaseAttachment detaches one earlier attachment before ctx ends. An attachment of an earlier daemon
-// instance is already gone. A failed release is kept for the daemon status and never fails the caller.
-func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, instance string) {
+// instance is already gone. Keep failures for status and for pending-open reconciliation.
+func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, instance string) error {
 	if a.AttachmentID == "" || a.ServerInstanceID != instance {
-		return
+		return nil
 	}
-	control := r.daemon.current()
+	r.daemon.mu.Lock()
+	peer := r.daemon.peerLocked()
+	r.daemon.mu.Unlock()
+	control := peer.control
+	if a.owner.control != nil && control != nil && peer.instance != a.ServerInstanceID {
+		return nil
+	}
+	if a.owner.control != nil && (control == nil || peer.identity != a.owner.identity) {
+		control = a.owner.control // a replacement identity cannot release another client's attachment
+	}
 	err := error(hostapi.NewError(hostapi.CodeUnavailable, "the daemon connection closed"))
 	if control != nil {
 		_, err = control.WorkspaceRelease(hostclient.WithCommand(ctx, newCommandMeta(control, "workspace-release")),
 			hostapi.WorkspaceReleaseRequest{Scope: hostclient.WorkspaceScope(a.WorkspaceID), AttachmentID: a.AttachmentID})
+		if isHostCode(err, hostapi.CodeNotFound) || (peer.identity != a.owner.identity && isHostCode(err, hostapi.CodeNotAuthenticated)) {
+			err = nil // already removed by workspace close or client revocation
+		}
 	}
 	r.daemonStatusMu.Lock()
 	r.lastReleaseError = ""
@@ -647,6 +927,24 @@ func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, ins
 		r.lastReleaseError = err.Error()
 	}
 	r.daemonStatusMu.Unlock()
+	return err
+}
+
+func (r *Runtime) releasePendingOpen(ctx context.Context, o *pendingOpen) {
+	if o.peer.control == nil {
+		return
+	}
+	r.daemon.mu.Lock()
+	peer := r.daemon.peerLocked()
+	r.daemon.mu.Unlock()
+	if peer.control == nil {
+		peer = o.peer
+	}
+	if _, err := r.settleLost(ctx, o, peer, ""); err != nil {
+		r.daemonStatusMu.Lock()
+		r.lastReleaseError = err.Error()
+		r.daemonStatusMu.Unlock()
+	}
 }
 
 // closeDaemonSession releases the open attachment and drops the connection. It never closes the
@@ -658,10 +956,11 @@ func (r *Runtime) closeDaemonSession() {
 	r.host, r.attachment, r.workspace = nil, daemonAttachment{}, ""
 	r.clearWorktreeInspections()
 	r.mu.Unlock()
-	if a.AttachmentID != "" {
+	if a.AttachmentID != "" || r.lostOpen.peer.control != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), ReleaseTimeout)
 		defer cancel()
 		r.releaseAttachment(ctx, a, a.ServerInstanceID)
+		r.releasePendingOpen(ctx, &r.lostOpen)
 	}
 	r.daemon.close()
 }

@@ -8,7 +8,7 @@
 import { Fragment, memo, useMemo, useRef, type ReactNode } from "react";
 import type { Token, Tokens } from "marked";
 import { growBlocks, lexMarkdown, NO_BLOCKS, visibleBlocks } from "../../lib/live-reply-markdown";
-import { words } from "../../lib/live-reply-pace";
+import { fadeStart, words } from "../../lib/live-reply-pace";
 import { CodeBlock } from "./CodeBlock";
 import "./markdown.css";
 
@@ -20,6 +20,9 @@ type Props = {
 
 /** Of a text that is being written, this many of the last blocks may hold words that are still fading in. */
 const FRESH_BLOCKS = 3;
+/** One budget per fresh block, in UTF-16 units, shared by all its styled text runs. */
+const FADE_CHARS = 96;
+type Fade = { remaining: number } | undefined;
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'" };
 
@@ -37,17 +40,31 @@ function openLink(href: string) {
   else window.open(href, "_blank", "noopener,noreferrer");
 }
 
-/** `fresh` text is given word by word, so that each word fades in as it is written. */
-function plain(text: string, fresh: boolean): ReactNode {
-  if (!fresh) return text;
-  return words(text).map((word, index) => <span key={index} className="word-in">{word}</span>);
+/** Spend the fade budget on the newest text first, keeping the original DOM order and keys. */
+function fromEnd<T>(items: T[], render: (item: T, index: number) => ReactNode): ReactNode[] {
+  const nodes = new Array<ReactNode>(items.length);
+  for (let index = items.length - 1; index >= 0; index -= 1) nodes[index] = render(items[index], index);
+  return nodes;
 }
 
-function inline(tokens: Token[] | undefined, fresh: boolean, key = "i"): ReactNode[] {
-  return (tokens ?? []).map((token, index) => inlineToken(token, fresh, `${key}-${index}`));
+function plain(text: string, fresh: Fade): ReactNode {
+  if (!fresh?.remaining) return text;
+  let offset = fadeStart(text, fresh.remaining);
+  fresh.remaining = Math.max(0, fresh.remaining - text.length);
+  if (offset === text.length) return text;
+  const nodes: ReactNode[] = [text.slice(0, offset)];
+  for (const word of words(text.slice(offset))) {
+    nodes.push(<span key={offset} className="word-in">{word}</span>);
+    offset += word.length;
+  }
+  return nodes;
 }
 
-function inlineToken(token: Token, fresh: boolean, key: string): ReactNode {
+function inline(tokens: Token[] | undefined, fresh: Fade, key = "i"): ReactNode[] {
+  return fromEnd(tokens ?? [], (token, index) => inlineToken(token, fresh, `${key}-${index}`));
+}
+
+function inlineToken(token: Token, fresh: Fade, key: string): ReactNode {
   switch (token.type) {
     case "strong":
       return <strong key={key}>{inline(token.tokens, fresh, key)}</strong>;
@@ -92,13 +109,13 @@ function inlineToken(token: Token, fresh: boolean, key: string): ReactNode {
   }
 }
 
-function blocks(tokens: Token[], fresh: boolean, key = "b"): ReactNode[] {
-  return tokens.map((token, index) => block(token, fresh && index >= tokens.length - 2, `${key}-${index}`));
+function blocks(tokens: Token[], fresh: Fade, key = "b"): ReactNode[] {
+  return fromEnd(tokens, (token, index) => block(token, index >= tokens.length - 2 ? fresh : undefined, `${key}-${index}`));
 }
 
-function listItem(item: Tokens.ListItem, fresh: boolean, key: string, loose: boolean): ReactNode {
+function listItem(item: Tokens.ListItem, fresh: Fade, key: string, loose: boolean): ReactNode {
   // A tight item's text is a bare text token; a loose one's is a paragraph. A nested list is a block.
-  const body = item.tokens.map((token, index) => (
+  const body = fromEnd(item.tokens, (token, index) => (
     token.type === "text" && !loose
       ? <Fragment key={`${key}-${index}`}>{inline((token as Tokens.Text).tokens ?? [token], fresh, `${key}-${index}`)}</Fragment>
       : block(token, fresh, `${key}-${index}`)
@@ -111,7 +128,7 @@ function listItem(item: Tokens.ListItem, fresh: boolean, key: string, loose: boo
   );
 }
 
-function block(token: Token, fresh: boolean, key: string, writing = false): ReactNode {
+function block(token: Token, fresh: Fade, key: string, writing = false): ReactNode {
   switch (token.type) {
     case "space":
     case "def":
@@ -135,26 +152,25 @@ function block(token: Token, fresh: boolean, key: string, writing = false): Reac
       return <blockquote key={key}>{blocks((token as Tokens.Blockquote).tokens, fresh, key)}</blockquote>;
     case "list": {
       const list = token as Tokens.List;
-      const items = list.items.map((item, index) => listItem(item, fresh && index >= list.items.length - 2, `${key}-${index}`, list.loose));
+      const items = fromEnd(list.items, (item, index) => listItem(item, index >= list.items.length - 2 ? fresh : undefined, `${key}-${index}`, list.loose));
       if (!list.ordered) return <ul key={key}>{items}</ul>;
       return <ol key={key} start={typeof list.start === "number" && list.start !== 1 ? list.start : undefined}>{items}</ol>;
     }
     case "table": {
       const table = token as Tokens.Table;
       const align = (index: number) => table.align[index] ?? undefined;
+      const rows = table.rows.map((row, rowIndex) => (
+        <tr key={rowIndex}>
+          {fromEnd(row, (cell, index) => <td key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, rowIndex === table.rows.length - 1 ? fresh : undefined, `${key}-${rowIndex}-${index}`)}</td>)}
+        </tr>
+      ));
       return (
         <div key={key} className="thread-table-scroll" tabIndex={0}>
           <table>
             <thead>
-              <tr>{table.header.map((cell, index) => <th key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, fresh, `${key}-h${index}`)}</th>)}</tr>
+              <tr>{fromEnd(table.header, (cell, index) => <th key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, fresh, `${key}-h${index}`)}</th>)}</tr>
             </thead>
-            <tbody>
-              {table.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
-                  {row.map((cell, index) => <td key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, fresh && rowIndex === table.rows.length - 1, `${key}-${rowIndex}-${index}`)}</td>)}
-                </tr>
-              ))}
-            </tbody>
+            <tbody>{rows}</tbody>
           </table>
         </div>
       );
@@ -169,7 +185,7 @@ function block(token: Token, fresh: boolean, key: string, writing = false): Reac
 }
 
 const Block = memo(function Block({ token, fresh, writing }: { token: Token; fresh: boolean; writing: boolean }) {
-  return <>{block(token, fresh, "b", writing)}</>;
+  return <>{block(token, fresh ? { remaining: FADE_CHARS } : undefined, "b", writing)}</>;
 });
 
 export function Markdown({ text, writing = false }: Props) {

@@ -110,8 +110,24 @@ describe("useWorkspaceController", () => {
     expect(setError).toHaveBeenLastCalledWith("Error: database is open in another process; close it to change the schema");
   });
 
+  it("does not transfer a trust click to a different opening even at the same path", async () => {
+    const owner = { ...emptyState, workspace: "/repo", workspaceGeneration: 1 };
+    mocks.state.mockResolvedValue(owner);
+    mocks.configState.mockResolvedValue(configFor("/repo", "a/b"));
+    const opening = Promise.withResolvers<typeof owner>();
+    mocks.openWorkspace.mockReturnValue(opening.promise);
+    const { result } = renderHook(() => useWorkspaceController({ setError: vi.fn() }));
+    await waitFor(() => expect(result.current.config.workspace).toBe("/repo"));
+    const oldTrust = result.current.trustWorkspace;
+    act(() => { void result.current.openWorkspace("/repo"); });
+    expect(await result.current.trustWorkspace()).toBe("WORKSPACE_CHANGED");
+    await act(async () => opening.resolve({ ...owner, workspaceGeneration: 2 }));
+    expect(await oldTrust()).toBe("WORKSPACE_CHANGED");
+    expect(mocks.trustWorkspace).not.toHaveBeenCalled();
+  });
+
   it("trusts the workspace with the digest it last read", async () => {
-    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo" });
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo", workspaceGeneration: 7 });
     mocks.configState.mockResolvedValue(configFor("/repo", "a/b"));
     mocks.trustWorkspace.mockResolvedValue(configFor("/repo", "a/b", { trusted: true, globalDigest: "sha256:two" }));
 
@@ -125,7 +141,7 @@ describe("useWorkspaceController", () => {
       expect(await result.current.trustWorkspace()).toBe("");
     });
 
-    expect(mocks.trustWorkspace).toHaveBeenCalledWith("sha256:one");
+    expect(mocks.trustWorkspace).toHaveBeenCalledWith("sha256:one", 7);
     expect(result.current.config.trusted).toBe(true);
     expect(result.current.config.globalDigest).toBe("sha256:two");
   });

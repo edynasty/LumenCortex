@@ -42,12 +42,16 @@ const UNSPACED = /[\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\u
 /** A run without a break that is longer than this (a URL, a hash) is given out in pieces. */
 const LONGEST_WORD = 32;
 
+// Sticky Unicode matching checks the code point at a UTF-16 offset without slicing the suffix.
+const MARK = /\p{M}/uy;
+
 function splitsCharacter(text: string, index: number): boolean {
   const code = text.charCodeAt(index);
   const before = text.charCodeAt(index - 1);
   // The low half of a pair, a joiner on either side, a variation selector or a combining mark.
-  return (code >= 0xdc00 && code <= 0xdfff) || code === 0x200d || before === 0x200d
-    || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0x300 && code <= 0x36f);
+  if ((code >= 0xdc00 && code <= 0xdfff) || code === 0x200d || before === 0x200d) return true;
+  MARK.lastIndex = index;
+  return MARK.test(text);
 }
 
 /** Where to cut `text` to show about `at` of it: after a whole word, never inside a character. */
@@ -67,7 +71,17 @@ export function cutAt(text: string, at: number): number {
   return index;
 }
 
+/** Leave older text plain. If the window cuts a word or character, keep it entirely in the prefix. */
+export function fadeStart(text: string, remaining: number): number {
+  if (text.length <= remaining) return 0;
+  for (let at = text.length - remaining; at < text.length; at += 1) {
+    if (splitsCharacter(text, at) || /\s/.test(text[at])) continue;
+    if (/\s/.test(text[at - 1]) || UNSPACED.test(text[at - 1]) || UNSPACED.test(text[at])) return at;
+  }
+  return text.length;
+}
+
 /** The pieces that fade in one by one: words with the space after them, and single unspaced characters. */
 export function words(text: string): string[] {
-  return text.match(/[\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]\s*|[^\s\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+\s*|\s+/g) ?? [];
+  return text.match(/[\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]\p{M}*\s*|[^\s\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+\s*|\s+/gu) ?? [];
 }

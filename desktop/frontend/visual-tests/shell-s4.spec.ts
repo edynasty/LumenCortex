@@ -19,10 +19,10 @@ async function open(page: Page, width: number, query = "") {
 }
 
 async function openSession(page: Page, title: string) {
-  const row = page.locator(".sidebar").getByText(title, { exact: true }).first();
+  const row = page.locator(".sidebar .side-row.is-thread", { hasText: title }).first();
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
-  await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
+  await expect(page.locator('.lc-window > .toolbar [role="tab"][aria-selected="true"]')).toContainText(title);
   // A closing drawer keeps its rows mounted during exit. Wait before the next visibility check.
   await expect(page.locator(".drawer.drawer-start")).toBeHidden();
 }
@@ -202,7 +202,7 @@ test.describe("F6 region cycle (DESIGN §8.3)", () => {
       Array.from(document.querySelectorAll<HTMLElement>("[data-region]"))
         .filter((element) => !element.closest('[hidden], [inert], [aria-hidden="true"]') && element.getBoundingClientRect().width > 0)
         .map((element) => element.dataset.region));
-    expect(regions).toEqual(expect.arrayContaining(["titlebar", "rail", "sidebar", "main"]));
+    expect(regions).toEqual(expect.arrayContaining(["titlebar", "sidebar", "main"]));
     const current = () => page.evaluate(() => document.activeElement?.closest<HTMLElement>("[data-region]")?.dataset.region ?? null);
     await page.getByRole("textbox").first().focus();
     const start = regions.indexOf((await current())!);
@@ -227,7 +227,7 @@ test.describe("Reset Layout (DESIGN §8.4)", () => {
     await handle.focus();
     for (let n = 0; n < 6; n += 1) await page.keyboard.press("ArrowLeft");
     const sidebarWidth = () => page.locator(".sidebar-slot").evaluate((element) => Math.round(element.getBoundingClientRect().width));
-    expect(await sidebarWidth()).toBeLessThan(264);
+    expect(await sidebarWidth()).toBeLessThan(288);
     await page.keyboard.press("ControlOrMeta+j");
     const panel = page.locator(".bottom-dock");
     await expect(panel).toBeVisible();
@@ -239,7 +239,7 @@ test.describe("Reset Layout (DESIGN §8.4)", () => {
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("reset layout");
     await page.keyboard.press("Enter");
-    await expect.poll(sidebarWidth).toBe(264);
+    await expect.poll(sidebarWidth).toBe(288);
     await expect(panel).toBeVisible();
     await expect(composer).toHaveValue("draft kept across the reset");
   });

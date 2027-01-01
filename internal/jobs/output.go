@@ -56,7 +56,6 @@ type outStream struct {
 	pending   int
 	headFile  *os.File
 	tailPath  string
-	truncated bool
 }
 
 // newJobOutput creates (or reopens) a job's output files. limit is the per-stream budget; a limit
@@ -116,8 +115,7 @@ func (s *outStream) seed(pre streambuf.Snapshot) error {
 	s.tail = streambuf.NewTail(s.tail.Limit(), tail)
 	s.pending = s.tail.Len()
 	s.total = pre.Total
-	s.truncated = s.total > int64(len(s.head)+s.tail.Len())
-	if s.truncated {
+	if s.total > int64(len(s.head))+int64(s.tail.Len()) {
 		s.headLimit = len(s.head)
 	} // no subsequent bytes belong in a prefix with a gap
 	if _, err := s.headFile.Write(s.head); err != nil {
@@ -145,9 +143,6 @@ func (s *outStream) Write(p []byte) (int, error) {
 	}
 	if s.tail.Limit() == 0 || n == 0 {
 		return n, nil
-	}
-	if n >= s.tail.Limit() || n > s.tail.Limit()-s.tail.Len() {
-		s.truncated = true
 	}
 	s.tail.Append(p)
 	s.pending += n
@@ -201,13 +196,14 @@ func (s *outStream) read(maxBytes int) Stream {
 		head = head[:headLimit]
 	}
 	tail := s.tailText(tailLimit)
-	return Stream{
-		Head:      string(head),
-		Tail:      tail,
-		Total:     s.total,
-		Truncated: s.truncated || s.total > int64(len(head)+len(tail)),
-		Omitted:   max(0, s.total-int64(len(head)+len(tail))),
-	}
+	return streamPreview(string(head), tail, s.total)
+}
+
+// Prefix and suffix may overlap. Only bytes covered by neither were omitted.
+// A job-wide truncation bit cannot identify which channel lost bytes.
+func streamPreview(head, tail string, total int64) Stream {
+	omitted := max(0, total-int64(len(head))-int64(len(tail)))
+	return Stream{Head: head, Tail: tail, Total: total, Truncated: omitted > 0, Omitted: omitted}
 }
 
 // Caller holds s.mu until both borrowed segments have been copied.
@@ -218,13 +214,15 @@ func (s *outStream) tailText(limit int) string {
 
 // Totals returns the byte totals of both streams and whether either lost its middle.
 func (o *jobOutput) Totals() (stdout, stderr int64, truncated bool) {
-	o.stdout.mu.Lock()
-	stdout, stdoutCut := o.stdout.total, o.stdout.truncated
-	o.stdout.mu.Unlock()
-	o.stderr.mu.Lock()
-	stderr, stderrCut := o.stderr.total, o.stderr.truncated
-	o.stderr.mu.Unlock()
+	stdout, stdoutCut := o.stdout.retainedTotal()
+	stderr, stderrCut := o.stderr.retainedTotal()
 	return stdout, stderr, stdoutCut || stderrCut
+}
+
+func (s *outStream) retainedTotal() (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total, s.total > int64(len(s.head))+int64(s.tail.Len())
 }
 
 // Close flushes the tails and closes the files. It is safe to call more than once.
@@ -246,7 +244,7 @@ func (o *jobOutput) Close() error {
 }
 
 // readStream reads a finished or peer-owned job's files, bounded by maxBytes per stream.
-func readStream(dir, name string, maxBytes int, total int64, truncated bool) (Stream, error) {
+func readStream(dir, name string, maxBytes int, total int64) (Stream, error) {
 	headLimit := maxBytes / 4
 	tailLimit := maxBytes - headLimit
 	read := func(ext string, limit int) ([]byte, error) {
@@ -271,13 +269,7 @@ func readStream(dir, name string, maxBytes int, total int64, truncated bool) (St
 		return Stream{}, errors.New("retained job output is unavailable")
 	}
 	// Match the live reader byte for byte, even when a cut splits a UTF-8 rune.
-	return Stream{
-		Head:      string(head),
-		Tail:      string(tail),
-		Total:     total,
-		Truncated: truncated || total > int64(len(head)+len(tail)),
-		Omitted:   max(0, total-int64(len(head)+len(tail))),
-	}, nil
+	return streamPreview(string(head), string(tail), total), nil
 }
 
 // flushTail replaces the path atomically. Derive the offset from the same

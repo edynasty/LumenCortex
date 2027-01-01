@@ -113,6 +113,17 @@ describe("useTimelineEvents: history through the Host", () => {
     expect(result.current.events[1].data).toEqual({});
   });
 
+  it("does not turn local stream recovery notices into timeline rows", async () => {
+    mocks.eventsHistory.mockResolvedValue(history([hev(1, "context.retrieval.completed")], "c1.1"));
+    const { result } = renderHook(() => useTimelineEvents("s1", ""));
+    await elapse();
+    act(() => {
+      for (const type of ["watch.resync", "watch.refresh", "watch.closed"]) live(liveOnly(2, { type, id: undefined }));
+    });
+    await elapse(150);
+    expect(result.current.events.map(e => e.type)).toEqual(["context.retrieval.completed"]);
+  });
+
   it("ignores another session's events and live output", async () => {
     mocks.eventsHistory.mockResolvedValue(history([hev(1)], "c1.1"));
     const { result } = renderHook(() => useTimelineEvents("s1", ""));

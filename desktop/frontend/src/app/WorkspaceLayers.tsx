@@ -78,6 +78,7 @@ type Props = {
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onTrust: () => void;
+  onTrustInline: () => Promise<string>;
   onConfigChanged: () => void;
   onDaemonRestarted?: () => Promise<void>;
   onError: (message: string) => void;
@@ -232,6 +233,9 @@ export function WorkspaceLayers(props: Props) {
         labels={labels}
         locale={props.locale}
         initialSourceId={props.ompImport.sourceId}
+        trusted={props.config.workspace === props.workspace && props.workspace ? props.config.trusted : undefined}
+        trusting={props.trusting}
+        onTrust={props.config.workspace === props.workspace && props.workspace ? props.onTrustInline : undefined}
         onClose={() => props.ompImport.setOpen(false)}
         onImported={props.ompImport.openSession}
         onOpenPlugins={() => { props.ompImport.setOpen(false); props.onOpenSettings("plugins"); }}

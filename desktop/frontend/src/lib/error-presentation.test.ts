@@ -35,6 +35,13 @@ describe("Core error presentation", () => {
     expect(presentError(zh, "Error: NOT_FOUND: workspace is not open")).toBe(zh.errNoWorkspace);
   });
 
+  it.each(["zh-CN", "en"] as const)("presents a Host trust refusal without exposing its detail or blaming MCP in %s", (locale) => {
+    const labels = copy[locale];
+    const message = presentError(labels, "Error: WORKSPACE_UNTRUSTED: /private/source");
+    expect(message).toBe(labels.hostErrors.WORKSPACE_UNTRUSTED);
+    expect(message).not.toMatch(/private|MCP|WORKSPACE_UNTRUSTED/);
+  });
+
   it.each(["zh-CN", "en"] as const)("explains every Core sentinel in %s", (locale) => {
     for (const [raw, , key] of cases) {
       expect(presentError(copy[locale], raw), raw).toBe(copy[locale][key]);

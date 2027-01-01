@@ -404,6 +404,12 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 			m.mu.Unlock()
 			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeServerDraining, "daemon is stopping"))
 		}
+		// Revocation closes the gate before sweeping attachments under this same lock.
+		// A request can already have passed IPC admission when the sweep finishes.
+		if client.Gate != nil && client.Gate.Closed() {
+			m.mu.Unlock()
+			return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodePermissionDenied, ""))
+		}
 		entry, exists := m.byID[wsID]
 		if exists {
 			switch entry.state {
@@ -545,6 +551,15 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 		} else {
 			opening.state = hostapi.WorkspaceStateReady
 		}
+		// Scheduler startup released the pool lock. The engine is live, but a
+		// revoked opener must neither pin it nor impose its keep-open policy.
+		if client.Gate != nil && client.Gate.Closed() {
+			opening.keepOpen = false
+			opening.idleSince = m.now()
+			close(opening.openDone)
+			m.mu.Unlock()
+			return hostapi.WorkspaceOpenView{}, markEffectUncertain(hostapi.NewError(hostapi.CodePermissionDenied, ""))
+		}
 		attID := newAttachmentID()
 		opening.attachments[attID] = managedAttachment{ID: attID, ClientID: client.ClientID, released: make(chan struct{})}
 		view := m.openViewLocked(opening, attID)
@@ -630,18 +645,36 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 	if !ok || att.ClientID != client.ClientID {
 		return hostapi.WorkspaceReleaseResult{}, hostapi.NewError(hostapi.CodeNotFound, "attachment not found")
 	}
-	delete(entry.attachments, attachmentID)
+	m.releaseLocked(entry, attachmentID, att)
+	return hostapi.WorkspaceReleaseResult{
+		WorkspaceID:          wsID,
+		AttachmentID:         attachmentID,
+		RemainingAttachments: len(entry.attachments),
+	}, nil
+}
+
+func (m *WorkspaceManager) releaseLocked(entry *managedWorkspace, id string, att managedAttachment) {
+	delete(entry.attachments, id)
 	if att.released != nil {
 		close(att.released)
 	}
 	if !entry.inUse() {
 		entry.idleSince = m.now()
 	}
-	return hostapi.WorkspaceReleaseResult{
-		WorkspaceID:          wsID,
-		AttachmentID:         attachmentID,
-		RemainingAttachments: len(entry.attachments),
-	}, nil
+}
+
+// A permanently revoked client cannot release its own attachments, and another
+// identity must never be allowed to do so. Open checks the closed gate under m.mu.
+func (m *WorkspaceManager) releaseRevokedClient(clientID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.byID {
+		for id, att := range entry.attachments {
+			if att.ClientID == clientID {
+				m.releaseLocked(entry, id, att)
+			}
+		}
+	}
 }
 
 // Close requires confirmation for protected work or an incomplete inventory.

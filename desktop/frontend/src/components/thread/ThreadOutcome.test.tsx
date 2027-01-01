@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { threadWorkspaceLabels } from "../../app/presentation-model";
 import { copy } from "../../lib/i18n/app-copy";
+import { kindLabel, sessionCause } from "../../lib/session-status";
 import type { Message, Session } from "../../types";
 import { threadOutcome } from "./thread-outcome";
 import { ThreadOutcome } from "./ThreadOutcome";
@@ -73,6 +74,30 @@ describe("ThreadOutcome (INN-06)", () => {
     expect(screen.getByText("Summary: two files changed.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Changes and delivery checklist/ })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Run completed" })).toBeNull();
+  });
+
+  it("puts review readiness with the last reply's actions and never below older history", () => {
+    const props = { ...base, settled: false, session: session(), messages: [reply(1, REPLY)], reviewLabel: copy.en.taskReadyForReview };
+    const { rerender } = render(<ThreadOutcome {...props} />);
+    expect(screen.getByRole("group", { name: labels.outcomeDone })).toHaveTextContent(copy.en.taskReadyForReview);
+    rerender(<ThreadOutcome {...props} historical />);
+    expect(screen.queryByText(copy.en.taskReadyForReview)).toBeNull();
+  });
+
+  it.each(["zh-CN", "en"] as const)("shows the step limit cause and interruption guidance in %s", (locale) => {
+    const words = copy[locale];
+    const stopped = session({ status: "interrupted", cause: { kind: "max_steps" } });
+    const headline = kindLabel(words, sessionCause(stopped)?.kind ?? "");
+    render(<ThreadOutcome {...base} labels={threadWorkspaceLabels(words)} session={stopped} messages={[]} failureHeadline={headline} />);
+    expect(screen.getByRole("heading", { name: words.kindMaxSteps })).toBeInTheDocument();
+    expect(screen.getByText(words.signalInterrupted)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: words.retry })).toBeEnabled();
+  });
+
+  it("keeps the interruption explanation without a cause and offers no native retry for external sessions", () => {
+    render(<ThreadOutcome {...base} session={session({ status: "interrupted", harness: "external" })} messages={[]} />);
+    expect(screen.getByRole("heading", { name: labels.signalInterrupted })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: labels.retry })).toBeNull();
   });
 
   it("keeps the failure block and shows no earlier answer after a failed follow-up", () => {

@@ -268,6 +268,7 @@ var knownOrigins = map[string]bool{
 	protocol.OriginToolInterrupted:   true,
 	protocol.OriginToolNotStarted:    true,
 	protocol.OriginCompletionBlocked: true,
+	protocol.OriginRepeatedSteps:     true,
 	protocol.OriginResume:            true,
 	protocol.OriginTurn:              true,
 	protocol.OriginTaskResult:        true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, arrive, cutAt, LAG_MS, startPace, words } from "./live-reply-pace";
+import { advance, arrive, cutAt, fadeStart, LAG_MS, startPace, words } from "./live-reply-pace";
 
 describe("pace", () => {
   it("gives a burst out evenly and shows all of it within the lag", () => {
@@ -47,6 +47,26 @@ describe("cutAt", () => {
   it("does not wait for the end of a very long word, and never splits a character", () => {
     expect(cutAt("a".repeat(200), 100)).toBe(100);
     expect(cutAt("好👩‍💻好", 3)).toBe(1);
+  });
+
+  it("starts a bounded fade at a whole word without splitting joined or combining characters", () => {
+    for (const middle of ["read", "👩‍💻", "e\u0301", "好\ufe0f", "か\u3099", "好\u{e0100}"]) {
+      const text = `先${middle}完成`;
+      const at = fadeStart(text, middle.length + 1);
+      expect(text.slice(at)).toBe("完成");
+      expect(text.slice(0, at) + words(text.slice(at)).join("")).toBe(text);
+    }
+    expect(words("好\ufe0f中\u0301文")).toEqual(["好\ufe0f", "中\u0301", "文"]);
+  });
+
+  it("keeps kana marks and supplementary variation selectors attached at the fade boundary", () => {
+    const tail = "字".repeat(95);
+    for (const base of ["か\u3099", "字\u{e0100}"]) {
+      const text = base + tail;
+      expect(text.slice(fadeStart(text, 96))).toBe(tail);
+      expect(words(base)).toEqual([base]);
+      expect(cutAt(text, 1)).toBe(0);
+    }
   });
 
   it("loses nothing between the pieces that fade in", () => {

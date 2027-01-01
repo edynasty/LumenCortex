@@ -5,10 +5,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge, onProjectState } from "../../lib/bridge";
+import { invalidateSession } from "../../lib/session-invalidation";
 import { byPosition, listThreads, projectNames, settleOrder, settlePositions, type ListedProject, type ListedThread, type Position } from "../../lib/projects";
 import type { ProjectState, SessionUIPatch, WorkspaceState } from "../../types";
 import { workbench } from "../../workbench/store/store";
 import type { WorkspaceRoute } from "../workspace-route";
+import { readWorkspace } from "./useWorkspaceController";
 
 const ORDER_KEY = "lcx-project-order";
 
@@ -26,6 +28,7 @@ export type Arrival = { path: string; route: WorkspaceRoute };
 
 type Input = {
   state: WorkspaceState;
+  setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
   directory: string | null;
   switching: boolean;
   activeRunIds: ReadonlySet<string>;
@@ -79,7 +82,27 @@ export function useProjects(input: Input) {
   }, [loosePath, order, kept, setOrder]);
 
   const [states, setStates] = useState<Record<string, ProjectState>>({});
-  useEffect(() => onProjectState((next) => setStates((all) => ({ ...all, [next.path]: next }))), []);
+  useEffect(() => onProjectState((next) => {
+    setStates((all) => ({ ...all, [next.path]: next }));
+    // The project reader also sees runs that ended while another thread was watched.
+    // Its snapshot is a wake-up signal, never a replacement for the window's projection.
+    const current = latest.current;
+    if (next.error || current.switching || !next.state.workspace || next.state.workspace !== current.state.workspace ||
+        next.state.activeRunsTruncated || current.state.activeRunsTruncated) return;
+    const runs = next.state.activeRuns;
+    const changed = runs.length !== current.activeRunIds.size || runs.some(run => !current.activeRunIds.has(run.sessionId));
+    // Session rows and active runs are separate reads. The run can disappear in between.
+    const stale = current.state.sessions.some(row => row.status === "running" &&
+      next.state.sessions.some(other => other.id === row.id && other.status !== "running"));
+    if (!changed && !stale) return;
+    let stopped: string[] = [];
+    void readWorkspace(current.setWorkspaceState, fresh => {
+      stopped = current.state.sessions.filter(row => (row.status === "running" || current.activeRunIds.has(row.id)) &&
+        !fresh.activeRuns.some(run => run.sessionId === row.id) &&
+        fresh.sessions.some(other => other.id === row.id && other.status !== "running")).map(row => row.id);
+      return fresh;
+    }).then(accepted => { if (accepted) stopped.forEach(invalidateSession); }).catch(() => undefined);
+  }), []);
 
   // Read again when a run of the open project starts or ends, so its step and its result show at once.
   const read = useMemo(() => [...order.filter((path) => !missing.includes(path)), ...(recent.includes(loosePath) ? [loosePath] : [])], [order, missing, recent, loosePath]);

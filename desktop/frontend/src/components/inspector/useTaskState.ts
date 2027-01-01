@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { onSessionInvalidated } from "../../lib/session-invalidation";
 import type { RuntimeEvent, TaskNoteEdit, TaskReferenceEdit, TaskResolutionState, TaskStateInfo } from "../../types";
 
 // Events after which the host view of Task State may differ: Task State versions and queued edits,
@@ -43,19 +44,21 @@ export function useTaskState({ sessionId, events }: Options) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(-1);
+  const readSeq = useRef(0);
   const current = useRef(sessionId);
   current.current = sessionId;
 
   const load = useCallback(async () => {
     if (!sessionId) return;
+    const seq = ++readSeq.current;
     try {
       const next = await bridge.taskState(sessionId);
-      if (current.current === sessionId) {
+      if (current.current === sessionId && seq === readSeq.current) {
         setInfo(next);
         setError("");
       }
     } catch (err) {
-      if (current.current === sessionId) {
+      if (current.current === sessionId && seq === readSeq.current) {
         setInfo(null);
         setError(String(err));
       }
@@ -68,6 +71,11 @@ export function useTaskState({ sessionId, events }: Options) {
     lastSeq.current = events.length ? events[events.length - 1].seq : -1;
     void load();
     // events is read here only to start after the newest event already seen.
+    if (sessionId) return onSessionInvalidated(sessionId, () => {
+      // Withdraw stale readiness immediately without replacing a draft brief.
+      setInfo(prev => prev?.readyForReview ? { ...prev, readyForReview: false } : prev);
+      void load();
+    });
   }, [sessionId, load]);
 
   useEffect(() => {
@@ -87,7 +95,10 @@ export function useTaskState({ sessionId, events }: Options) {
       setError("");
       try {
         const next = await edit();
-        if (current.current === sessionId) setInfo(next);
+        if (current.current === sessionId) {
+          readSeq.current++;
+          setInfo(next);
+        }
         return true;
       } catch (err) {
         if (current.current === sessionId) setError(String(err));

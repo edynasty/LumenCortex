@@ -357,6 +357,12 @@ func (a *App) showProject(ctx context.Context, path string, l *listedProject, st
 	if ctx.Err() != nil {
 		return // let go while it was read
 	}
+	// ShowThread sends unseen changes synchronously under this same lock.
+	// A cached successful read cannot change anything else. Never suppress
+	// an explicit request, first delivery or recovery from a read error.
+	if !asked && err == nil && state.Unchanged && l.sent != nil && l.state.Error == "" {
+		return
+	}
 	if err != nil {
 		// Nothing is known about its runs, so none of them ended.
 		state = backend.ProjectState{Path: path, Error: err.Error(), State: backend.WorkspaceState{Sessions: []backend.Session{}, ActiveRuns: []backend.ActiveRun{}}}

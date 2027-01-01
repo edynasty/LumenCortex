@@ -170,7 +170,7 @@ func TestProviderProbeKeepsTheKeyInItsScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+	if _, err := r.TrustWorkspace(state.GlobalDigest, r.Generation()); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := r.TestProviderConnection(ctx, "global", "acme", typed); err != nil || !got.OK || globalCalls.Load() != 1 || projectCalls.Load() != 0 {

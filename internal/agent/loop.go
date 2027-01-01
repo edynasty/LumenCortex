@@ -125,6 +125,7 @@ type run struct {
 	lightEnabled   bool
 	focus          *lightFocus
 	notices        session.NoticeBasis
+	repetition     stepRepetition
 	wf             *workflow.Runtime
 	units          *taskstate.WorkUnitManager
 	saved          json.RawMessage
@@ -366,6 +367,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	var selectedMCP []string // presentation only; never restore grants from a transcript
 	var served config.ModelRef
 	var warned map[string]int64
+	var batch toolBatchDigest
 	for turn := 0; ; turn++ {
 		if err := ctx.Err(); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -565,6 +567,18 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		calls = preserveToolArguments(maskProbeCalls(calls))
 		assistant.ToolCalls = calls
+		// Only the answered request establishes that the model saw this hint.
+		// Materialize its tail splice once, in wire order, not as a carried view.
+		if notice, ok := answered.view.popRepetitionAdvice(); ok {
+			seq, _, err := l.Store.AppendMessage(ctx, sessionID, notice, nil)
+			if err != nil {
+				stream.reset()
+				l.settle(sessionID, answered.RequestID, reasonAnswerNotSaved)
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
+			r.appendRow(seq, notice)
+			r.repetition.advised = true
+		}
 		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought, &usage)
 		if err != nil {
 			stream.reset()
@@ -894,7 +908,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				refusal = fmt.Sprintf(toolBudgetExhaustedFormat, spend.ToolCalls)
 			}
 			if refusal != "" {
-				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
+				rejected := protocol.ToolResult{OK: false, Content: toolErrorContent(refusal)}
+				if opts.Interactive {
+					batch.add(call, nil, rejected)
+				}
+				rejected.Content = clock.annotate(rejected.Content, time.Now())
 				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
@@ -1281,6 +1299,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				edges = append(edges, modelStateEdges(before, change.Next, answered.RequestID, answered.Lineage)...)
 			}
 			edges = append(edges, l.sessionSourceEdges(ctx, call, answered.RequestID, answered.Lineage, resultSourceSessions, resultSourceComplete)...)
+			if opts.Interactive {
+				if change != nil || workflowTransition || marks != nil || len(images) != 0 || stage != nil {
+					batch.skip = true
+				}
+				batch.add(call, args, observed)
+			}
 			toolResult.Content = clock.annotate(toolResult.Content, time.Now())
 			origin := ""
 			if notStarted {
@@ -1396,6 +1420,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: pending})
 		}
+		if opts.Interactive {
+			r.repetition.settle(&batch)
+		}
 	}
 	return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindMaxSteps, Err: fmt.Errorf("agent reached max steps: %d", opts.MaxSteps)})
 }
@@ -1428,6 +1455,7 @@ func (l *Loop) applyInbox(ctx context.Context, sessionID string, r *run) (bool, 
 	if err := l.putTaskState(ctx, sessionID, r, change); err != nil {
 		return false, err
 	}
+	r.repetition.reset() // an inbox edit changes Task State without necessarily adding a row
 	if before.WorkingTokens != r.ts.WorkingTokens {
 		// Every route's old hold was selected under the prior working limit.
 		// Keep the physical transcript, retry ceilings and durable floor.

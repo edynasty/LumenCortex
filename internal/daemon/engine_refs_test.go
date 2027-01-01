@@ -12,6 +12,91 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
+func TestRevocationReleasesOnlyTheRevokedClientsAttachments(t *testing.T) {
+	now := time.Unix(100, 0)
+	d, base, _ := newTestDaemonWithConfig(t, func(cfg *Config) {
+		cfg.IdleTimeout, cfg.IdleSweepInterval = time.Minute, time.Hour
+		cfg.Clock = func() time.Time { return now }
+	})
+	ctx, pool := t.Context(), d.Workspaces()
+	client := func(id string) *AuthenticatedClient {
+		c, err := d.Clients().Authenticate(registerAdminClient(t, d, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	old, other := client("retired"), client("retained")
+	shared, alone := makeWorkspaceDir(t, base, "shared"), makeWorkspaceDir(t, base, "alone")
+	open := func(c *AuthenticatedClient, path string) <-chan struct{} {
+		v, err := pool.Open(ctx, c, path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed, err := pool.CheckAttachment(c.ClientID, v.Workspace.WorkspaceID, v.AttachmentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return closed
+	}
+	kept := open(other, shared)
+	lost := []<-chan struct{}{open(old, shared), open(old, alone), open(old, alone)}
+	if err := d.Clients().Revoke(old.ClientID); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range lost {
+		select {
+		case <-ch:
+		default:
+			t.Fatal("revoked attachment still pins its workspace")
+		}
+	}
+	// An IPC request that passed admission before revocation can still reach
+	// Open after the sweep, including on a workspace another client is using.
+	for _, path := range []string{shared, alone} {
+		if v, err := pool.Open(ctx, old, path, true); err == nil || v.AttachmentID != "" {
+			t.Fatal("late open attached a revoked client")
+		}
+	}
+	now = now.Add(time.Minute)
+	if n := pool.SweepIdle(ctx); n != 1 {
+		t.Fatalf("reaped %d workspaces, want only the unshared one", n)
+	}
+	select {
+	case <-kept:
+		t.Fatal("revocation released another client's attachment")
+	default:
+	}
+}
+
+func TestRevocationDuringWorkspaceOpenLeavesAnIdleEngine(t *testing.T) {
+	now := time.Unix(100, 0)
+	var revoke func() error
+	d, base, _ := newTestDaemonWithConfig(t, func(cfg *Config) {
+		cfg.IdleTimeout, cfg.IdleSweepInterval = time.Minute, time.Hour
+		cfg.Clock = func() time.Time { return now }
+		cfg.OpenEngine = func(ctx context.Context, path string) (*runtime.Engine, error) {
+			if err := revoke(); err != nil {
+				t.Fatal(err)
+			}
+			return runtime.OpenContext(ctx, runtime.Options{Workspace: path, ProviderFactory: cfg.ProviderFactory, DeferScheduler: true})
+		}
+	})
+	client, err := d.Clients().Authenticate(registerAdminClient(t, d, "opening"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke = func() error { return d.Clients().Revoke(client.ClientID) }
+	pool := d.Workspaces()
+	if v, err := pool.Open(t.Context(), client, makeWorkspaceDir(t, base, "target"), true); err == nil || v.AttachmentID != "" {
+		t.Fatal("an open spanning the revocation attached the retired client")
+	}
+	now = now.Add(time.Minute)
+	if pool.SweepIdle(t.Context()) != 1 {
+		t.Fatal("the revoked opener pinned the new engine")
+	}
+}
+
 func TestEngineReferencePinsExactInstanceAndRestartsIdleClock(t *testing.T) {
 	now := time.Unix(100, 0)
 	d, base, _ := newTestDaemonWithConfig(t, func(cfg *Config) {

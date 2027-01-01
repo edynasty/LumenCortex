@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, useState } from "react";
 import { copyText } from "../../lib/clipboard";
 import { fill } from "../../lib/i18n/fill";
 import { normalizeLanguage } from "../../lib/code-language";
+import { canHighlight, withinHighlightBudget } from "../../lib/highlight";
 import { HighlightedLine } from "../code/HighlightedLine";
 import { useHighlight } from "../code/useHighlight";
 import { Icon } from "../primitives/Icon";
@@ -48,16 +49,19 @@ export function CodeBlock({ code, language, writing = false }: Props) {
   const normalizedLanguage = normalizeLanguage(language);
   const text = useMemo(() => code.replace(/\r\n/g, "\n").replace(/\n$/, ""), [code]);
   const lines = useMemo(() => text.split("\n"), [text]);
-  const growing = useGrowingHighlight(lines, normalizedLanguage, writing);
-  const whole = useHighlight(text, writing ? "" : normalizedLanguage);
-  const highlighted = whole ?? growing;
   const foldable = lines.length > CODE_FOLD_LINES;
-  const first = foldable && !expanded && writing ? lines.length - CODE_FOLD_LINES : 0;
-  const shown = foldable && !expanded ? lines.slice(first, first + CODE_FOLD_LINES) : lines;
+  const folded = foldable && !expanded;
+  const first = folded && writing ? lines.length - CODE_FOLD_LINES : 0;
+  const shown = folded ? lines.slice(first, first + CODE_FOLD_LINES) : lines;
+  const eligible = canHighlight(normalizedLanguage) && withinHighlightBudget(text, lines.length);
+  const growing = useGrowingHighlight(lines, eligible ? normalizedLanguage : undefined, writing);
+  // The preview has its own cache key. A writing block instead needs the grammar state up to its tail.
+  const visible = !eligible || writing ? undefined : folded ? shown.join("\n") : text;
+  const highlighted = useHighlight(visible, normalizedLanguage) ?? growing;
   const copyLabel = copied ? labels.copied : labels.copy;
 
   return (
-    <div className={`thread-code-block${foldable && !expanded ? " is-folded" : ""}${first ? " is-writing" : ""}`}>
+    <div className={`thread-code-block${folded ? " is-folded" : ""}${first ? " is-writing" : ""}`}>
       <div className="thread-code-head">
         <span>{language?.trim() || normalizedLanguage}</span>
         <button type="button" className="thread-code-copy" onClick={copy} aria-label={copyLabel} title={copyLabel}>

@@ -146,6 +146,19 @@ describe("ChecksPanel", () => {
     expect(onTrust).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])("shares the verification recovery with checks and respects trustActionAllowed=%s", async (allowed) => {
+    mocks.sessionChecks.mockResolvedValue(view({ warningCodes: ["untrusted_override"], trustActionAllowed: allowed }));
+    const onTrust = vi.fn();
+    render(<ChecksPanel sessionId="s1" events={[]} configKey="digest" trusting={false} verificationBlocked labels={labels} onTrust={onTrust} />);
+    await screen.findByText(labels.checksUntrusted);
+    expect(screen.getByText(allowed ? labels.verificationTrustRequired : labels.hostErrors.WORKSPACE_UNTRUSTED)).toBeVisible();
+    const action = screen.queryByRole("button", { name: labels.configTrustWorkspace });
+    if (allowed) {
+      await userEvent.click(action!);
+      expect(onTrust).toHaveBeenCalledTimes(1);
+    } else expect(action).toBeNull();
+  });
+
   it("re-reads on this session's run end and acceptances only", async () => {
     mocks.sessionChecks.mockResolvedValue(view());
     const { rerender } = render(panel([event(1, "run.started")]));

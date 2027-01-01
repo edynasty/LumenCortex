@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../../types";
 import { useRuntimeEvents } from "./useRuntimeEvents";
+import { onSessionInvalidated } from "../../lib/session-invalidation";
 
 const mocks = vi.hoisted(() => ({
   listener: null as ((event: RuntimeEvent) => void) | null,
@@ -37,6 +38,30 @@ describe("useRuntimeEvents", () => {
     }), { initialProps: { selectedSessionId: "session-1" } });
     rerender({ selectedSessionId: "session-2" });
     expect(mocks.watch.mock.calls).toEqual([["session-1"], ["session-2"]]);
+  });
+
+  it("recovers a lost stop from Core, without retrying a revoked watch or inserting synthetic events", async () => {
+    const setWorkspaceState = vi.fn();
+    const handleSessionRuntimeEvent = vi.fn();
+    const refresh = vi.fn();
+    const unsubscribe = onSessionInvalidated("s", refresh);
+    const stopped = { activeRuns: [], sessions: [{ id: "s", status: "interrupted", cause: "max_steps" }] };
+    mocks.state.mockResolvedValue(stopped);
+    const { result } = renderHook(() => useRuntimeEvents({
+      selectedSessionId: "s", setWorkspaceState, refreshLSPStatus: vi.fn(), handleSessionRuntimeEvent,
+    }));
+    await act(async () => { emit("watch.resync", "other"); emit("watch.closed", "s"); });
+    expect(mocks.watch.mock.calls).toEqual([["s"]]);
+    expect(setWorkspaceState).toHaveBeenCalledWith(stopped);
+    unsubscribe();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(handleSessionRuntimeEvent).not.toHaveBeenCalled();
+    await act(async () => { emit("watch.resync", "s"); emit("watch.refresh", "s"); emit("watch.resync", "s"); });
+    expect(mocks.watch.mock.calls).toEqual([["s"], ["s"]]);
+    expect(result.current.events).toEqual([]);
+    await act(async () => { emit("tool.end", "s"); emit("watch.resync", "s"); });
+    expect(mocks.watch).toHaveBeenCalledTimes(3);
+    expect(result.current.events.map(row => row.type)).toEqual(["tool.end"]);
   });
 
   it("refreshes the sidebar from Core when the title arrives after the turn", async () => {

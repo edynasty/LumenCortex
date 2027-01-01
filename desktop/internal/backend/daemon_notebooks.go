@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -442,22 +443,36 @@ func (r *Runtime) daemonExportExecutionNotebook(ctx context.Context, sessionID, 
 	return view.Data, nil
 }
 
-// readNotebookFile reads one .ipynb file for import after refusing a file over the notebook limit
-// before any byte is read.
+// Check the opened object, not a path that can change between Stat and Open.
 func readNotebookFile(path string) (string, error) {
-	info, err := os.Stat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|notebookOpenFlags, 0)
 	if err != nil {
 		return "", err
 	}
-	if info.IsDir() {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
 		return "", os.ErrInvalid
 	}
 	if info.Size() > lcx.ExecutionNotebookMaxImportBytes {
 		return "", fmt.Errorf("%s is %d bytes, more than the %d byte notebook limit", path, info.Size(), lcx.ExecutionNotebookMaxImportBytes)
 	}
-	data, err := os.ReadFile(path)
+	return readNotebookData(f, path)
+}
+
+func readNotebookData(r io.Reader, path string) (string, error) {
+	// Even a regular file can grow after f.Stat. One extra byte distinguishes
+	// a complete document at the limit from a truncated, oversized import.
+	const limit = lcx.ExecutionNotebookMaxImportBytes
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return "", err
+	}
+	if len(data) > limit {
+		return "", fmt.Errorf("%s exceeds the %d byte notebook limit", path, limit)
 	}
 	return string(data), nil
 }

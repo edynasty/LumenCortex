@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -264,7 +265,8 @@ func TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject(t *testing.T) {
 		t.Fatalf("a terminal in the open project: %v", err)
 	}
 	digest := config.GlobalDigest
-	if _, err := app.TrustWorkspace(digest); err != nil {
+	generation := app.backend.Generation()
+	if _, err := app.TrustWorkspace(digest, generation); err != nil {
 		t.Fatal(err)
 	}
 	trusted, err := app.GetConfigState()
@@ -276,6 +278,9 @@ func TestHBS08R_AliasRetargetKeepsDesktopPathsOnTheOpenProject(t *testing.T) {
 	moved, err := app.OpenWorkspace(alias)
 	if err != nil || moved.Workspace != second || app.backend.WorkspacePath() != second {
 		t.Fatalf("reopening the retargeted alias: %q / %q, %v", moved.Workspace, app.backend.WorkspacePath(), err)
+	}
+	if _, err := app.TrustWorkspace(trusted.GlobalDigest, generation); !errors.Is(err, backend.ErrWorkspaceChanged) {
+		t.Fatalf("a trust action from the previous project: %v, want workspace changed", err)
 	}
 	if again, err := app.GetConfigState(); err != nil || again.Trusted {
 		t.Fatalf("the alias's new target is trusted without being trusted: %+v %v", again.Trusted, err)

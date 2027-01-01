@@ -59,6 +59,44 @@ func TestConsumerRowsStartContinueAndPatch(t *testing.T) {
 	}
 }
 
+func TestConsumerRepeatedStepsAreAdviceNotAnInterruption(t *testing.T) {
+	p := &scripted{fn: func(_ context.Context, n int64, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 4 {
+			if last := req.Messages[len(req.Messages)-1]; last.Origin != protocol.OriginRepeatedSteps || !strings.Contains(last.Content, "different approach") {
+				t.Errorf("missing advice before the next request: %+v", last)
+			}
+			return protocol.ProviderResponse{Message: protocol.Message{Content: "inspection complete"}, FinishReason: "stop"}, nil
+		}
+		call := protocol.ToolCall{ID: string(rune('a' + n)), Name: "list_dir", Arguments: json.RawMessage(`{"path":"."}`)}
+		return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{call}}, FinishReason: "tool_calls"}, nil
+	}}
+	h := newHarness(t, p, harnessOptions{trusted: true})
+	s := h.session("inspect the directory")
+	scope := h.client.Session(s.SessionID)
+	r, err := h.client.StartIntent(t.Context(), hostapi.StartIntentRequest{Scope: scope, CommandID: "inspect", Mode: hostapi.ModeInteractive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.settle(r)
+	row, err := h.client.GetSessionRow(t.Context(), s.SessionID)
+	if err != nil || row.Session.Status != hostapi.SessionCompleted || row.Cause != nil || row.Session.Final == nil || *row.Session.Final != "inspection complete" || p.calls.Load() != 4 {
+		t.Fatalf("turn: %+v cause=%+v requests=%d err=%v", row.Session, row.Cause, p.calls.Load(), err)
+	}
+	page, err := h.client.MessageViews(t.Context(), hostapi.MessageViewsRequest{Scope: scope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range page.Messages {
+		if m.Origin == protocol.OriginRepeatedSteps {
+			if m.Kind != hostapi.MessageKindRuntimeNotice || m.Text != "" || m.Omitted != "not_public_text" {
+				t.Fatalf("advice must project as a marker, not user text: %+v", m)
+			}
+			return
+		}
+	}
+	t.Fatal("missing repetition notice in the thread")
+}
+
 func TestConsumerPresentationArchiveAndGrants(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

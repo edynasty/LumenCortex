@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
 import { splitCommandArgs } from "../../lib/command-line";
 import { noLSPStatus, type LSPWorkspaceStatus } from "../../lib/lsp-status";
@@ -59,13 +59,19 @@ export function useLSPController({
   }, [owner, selectedSessionId, workspace]);
 
   useEffect(() => {
-    // The previous owner's diagnostics read is void, and so is its server list until this one is read.
-    diagnosticsSeq.current++;
     setStatus(noLSPStatus());
-    setDiagnostics([]);
-    setDiagnosticsState("");
     void refreshStatus();
   }, [refreshStatus]);
+
+  const requestedPath = diagnosticPath.trim();
+  const requestedLanguage = language.trim();
+  // The file field can change while a read is pending. Retire its result and request number
+  // before painting the next target, even on an A → B → A edit. This does not fetch anything.
+  useLayoutEffect(() => {
+    setDiagnostics((previous) => previous.length ? [] : previous);
+    setDiagnosticsState("");
+    return () => { ++diagnosticsSeq.current; };
+  }, [owner, requestedPath, requestedLanguage]);
 
   const start = useCallback(async () => {
     if (!workspace || busy || !command.trim()) return;
@@ -106,7 +112,7 @@ export function useLSPController({
   const hasServers = status.servers.length > 0;
 
   const refreshDiagnostics = useCallback(async () => {
-    if (!workspace || !hasServers || !diagnosticPath.trim() || busy) return;
+    if (!workspace || !hasServers || !requestedPath || busy) return;
     const mine = ++diagnosticsSeq.current;
     const current = () => mine === diagnosticsSeq.current && ownerRef.current === owner;
     setBusy(true);
@@ -114,8 +120,8 @@ export function useLSPController({
     try {
       const res = await bridge.lspDiagnosticsStatus(
         selectedSessionId || "",
-        diagnosticPath.trim(),
-        language.trim(),
+        requestedPath,
+        requestedLanguage,
         true,
       );
       if (!current()) return;
@@ -128,7 +134,7 @@ export function useLSPController({
       // busy is the window's, not this owner's: it is always released.
       setBusy(false);
     }
-  }, [busy, diagnosticPath, hasServers, language, owner, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
+  }, [busy, requestedPath, hasServers, requestedLanguage, owner, refreshStatus, selectedSessionId, setBusy, setError, workspace]);
 
   return {
     command,

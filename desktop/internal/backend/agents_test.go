@@ -212,7 +212,7 @@ func TestAgentGlobalEditPreservesWorkspaceAndLegacyRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+	if _, err := r.TrustWorkspace(state.GlobalDigest, r.Generation()); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err := r.Agents()
@@ -333,7 +333,7 @@ func TestDisabledWorkspaceMarkdownCannotBePromotedToGlobalAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+	if _, err := r.TrustWorkspace(state.GlobalDigest, r.Generation()); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err := r.Agents()

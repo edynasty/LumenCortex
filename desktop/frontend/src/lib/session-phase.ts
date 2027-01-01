@@ -1,4 +1,5 @@
 import type { IconName } from "../components/primitives/icons";
+import type { TaskStateInfo } from "../types";
 
 /**
  * The one status vocabulary of the Agents workspace (module-2-agents DESIGN §2). The sidebar groups,
@@ -33,12 +34,11 @@ export function sessionPhase(status: string | undefined, activeHere: boolean): S
 }
 
 /**
- * Whether to say a thread is ready for review. Core derives it (open, nothing left to do, no evidence it
- * accepts), which also holds before the thread has ever run; a session Core still reports as created
- * has done nothing to review, so it is not said there. Core's value is shown as is otherwise.
+ * Core's review flag describes the objective, not the run. An open objective with no obligations can
+ * have that flag before, during or after an unsuccessful run. Only a completed turn is up for review.
  */
-export function reviewReady(readyForReview: boolean, status: string | undefined): boolean {
-  return readyForReview && status !== "created" && sessionPhase(status, false) !== "unknown";
+export function reviewReady(info: Pick<TaskStateInfo, "state" | "readyForReview"> | null, status: string | undefined, activeHere: boolean): boolean {
+  return info?.readyForReview === true && info.state.resolution?.state === "open" && sessionPhase(status, activeHere) === "completed";
 }
 
 /**

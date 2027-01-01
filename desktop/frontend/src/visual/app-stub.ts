@@ -497,7 +497,8 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     GetContextGraph: async (id) => visualContextGraph(id),
     GetSessionContextWindow: async (id) => ({
       scope: { workspaceId: workspace, sessionId: id }, capturedAt: at(45), observationId: "visual-window",
-      sampleStatus: "available", answeredAt: at(44), projectionMode: "compact", sampleRelation: "current_window",
+      sampleStatus: "available", answeredAt: id === session.id ? "2026-09-22T01:16:20Z" : at(44),
+      step: id === session.id ? "3" : undefined, projectionMode: "compact", sampleRelation: "current_window",
       limitSource: "configured", modelContextLimit: { quality: "exact", tokens: 32_768 },
       outputReserve: { quality: "exact", tokens: 4_096 }, effectiveMargin: { quality: "exact", tokens: 672 },
       usableLimit: { quality: "exact", tokens: 28_000 }, used: { quality: "estimated", tokens: 14_000 },
@@ -695,7 +696,8 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
       return { messages: page, hasMore: rows.length > page.length, nextBefore: page[0]?.seq ?? 0 };
     },
     GetConfigState: currentConfig,
-    TrustWorkspace: async () => {
+    TrustWorkspace: async (_digest, expectedGeneration) => {
+      if (expectedGeneration !== generation) throw new Error("WORKSPACE_CHANGED");
       trusted = true;
       return currentConfig();
     },
