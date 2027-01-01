@@ -181,6 +181,86 @@ func TestListDirIsBounded(t *testing.T) {
 	}
 }
 
+// Oversized listings keep the first eligible raw lexical names before
+// presentation sorting. A directory excluded by that cut stays excluded.
+func TestListDirPreservesMembershipAtCap(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "A-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Aa-file"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately create in reverse order; enumeration is not promised to
+	// follow either insertion order or name order.
+	for i := MaxListEntries - 3; i >= 0; i-- {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%04d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(truncated bool) {
+		t.Helper()
+		got, err := service.ListDir(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Entries) != MaxListEntries || got.Truncated != truncated {
+			t.Fatalf("entries=%d truncated=%v, want %d/%v", len(got.Entries), got.Truncated, MaxListEntries, truncated)
+		}
+		if got.Entries[0].Name != "A-dir" || got.Entries[0].Kind != DirEntryDir ||
+			got.Entries[1] != (DirEntry{Name: "Aa-file", Path: "Aa-file", Kind: DirEntryFile, Size: 4}) {
+			t.Fatalf("first entries: %+v", got.Entries[:2])
+		}
+		for i, entry := range got.Entries[2:] {
+			name := fmt.Sprintf("file-%04d", i)
+			if entry.Name != name || entry.Path != name || entry.Kind != DirEntryFile {
+				t.Fatalf("entry %d: %+v, want %s", i, entry, name)
+			}
+		}
+	}
+	check(false) // exactly the eligible cap, even including an ignored .git
+	if err := os.Mkdir(filepath.Join(root, "z-late-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("z-late-%d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+}
+
+func BenchmarkListDirBounded(b *testing.B) {
+	for _, count := range []int{64, 12000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			root := b.TempDir()
+			for i := count - 1; i >= 0; i-- {
+				if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%06d", i)), nil, 0o600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			service, err := New(root)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				got, err := service.ListDir(b.Context(), "")
+				if err != nil || len(got.Entries) != min(count, MaxListEntries) || got.Truncated != (count > MaxListEntries) {
+					b.Fatalf("entries=%d truncated=%v error=%v", len(got.Entries), got.Truncated, err)
+				}
+			}
+		})
+	}
+}
+
 func TestListDirHonorsCancellation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory reads differ on windows")

@@ -1430,7 +1430,11 @@ candidateLoop:
 			if err != nil {
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 			}
+			// A model switch ends Echo, not the sequence of settled tool batches.
+			// Preserve only the state left after applying any real pending inputs.
+			repetition := r.repetition
 			r.appendRow(seq, row)
+			r.repetition = repetition
 			committedProgress = turnProgressSeq
 			groups++
 			*decisions = append(*decisions, turnDec)
@@ -1501,6 +1505,7 @@ candidateLoop:
 			}
 			return nil
 		}
+		omitAdvice := false // scoped to this candidate's admission retries
 		for noticeAttempt := 0; ; {
 			built := proj.Window
 			// A steer, a notice race or dropping a validity view can change the
@@ -1586,6 +1591,9 @@ candidateLoop:
 					continue
 				}
 			}
+			if !omitAdvice && !canonical.omitView && opts.Interactive && r.repetition.shouldAdvise() {
+				proj.adviseRepetition(r, opts, m)
+			}
 			built.Tokens += proj.view.tokens
 			if m.DefaultContext {
 				*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
@@ -1666,8 +1674,14 @@ candidateLoop:
 				}
 				continue
 			}
-			if len(proj.view.items) != 0 && errors.Is(cause.Err, session.ErrValidityChanged) {
+			if errors.Is(cause.Err, session.ErrValidityChanged) && len(proj.view.items) != 0 {
 				*decisions = (*decisions)[:decisionBase]
+				// A full reference list sheds advice first. Don't add it back
+				// on this admission retry, or spend the next attempt's chance.
+				if _, advised := proj.view.popRepetitionAdvice(); advised {
+					omitAdvice = true
+					continue
+				}
 				// Ref/edge pressure and a raced Light fence retry the exact
 				// validity-only admission before discarding those corrections.
 				if proj.view.lightTokens+proj.view.historyTokens != 0 {
@@ -1847,6 +1861,7 @@ candidateLoop:
 				retriedEmpty = true
 				// Reuse the sent observations, not a fresh poll. The normal candidate
 				// path still checks pending inputs, fences and the now reduced budget.
+				proj.view.popRepetitionAdvice()
 				r.view = proj.view.withoutHistory()
 				if len(r.view.items) != 0 {
 					canonical.omitView = false // dropView may have kept just the latest observation

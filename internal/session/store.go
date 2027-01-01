@@ -234,18 +234,26 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// Share the exact decoder and column list between one-row and page reads.
+const sessionColumns = `id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json,
+       harness, COALESCE(harness_remote_id, ''), harness_paths_json, harness_settings_json`
+
+type rowScanner interface {
+	Scan(...any) error
+}
+
 func getSession(ctx context.Context, q rowQuerier, id string) (Session, error) {
+	return scanSession(q.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id))
+}
+
+func scanSession(row rowScanner) (Session, error) {
 	var v Session
 	var created, updated string
 	var provider, model, modelRef, agentID sql.NullString
 	var metadata string
 	var final, usage, errJSON, retry sql.NullString
 	var paths, settings []byte
-	err := q.QueryRowContext(ctx, `
-SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json,
-       harness, COALESCE(harness_remote_id, ''), harness_paths_json, harness_settings_json
-FROM sessions WHERE id = ?
-`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry,
+	err := row.Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry,
 		&v.Executor.Harness, &v.Executor.RemoteID, &paths, &settings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
@@ -309,35 +317,32 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Session, error) 
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id FROM sessions ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
+	// Selection and hydration share one statement snapshot. Keep the inner
+	// sort key-only (even for many equal timestamps) and hydrate only the
+	// bounded selected IDs. A concurrent delete cannot split these reads.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionColumns+`
+FROM sessions WHERE id IN (
+	SELECT id FROM sessions ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
+) ORDER BY updated_at DESC, id DESC
 `, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	ids := make([]string, 0, limit)
+	// Do not reserve a full page of payload structs for an empty/sparse list.
+	out := []Session{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	out := make([]Session, 0, len(ids))
-	for _, id := range ids {
-		v, err := s.Get(ctx, id)
+		v, err := scanSession(rows)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -698,6 +698,52 @@ func BenchmarkLogEventDebugDisabled(b *testing.B) {
 	}
 }
 
+func BenchmarkLogEventInfoDisabled(b *testing.B) {
+	engine := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+	event := Event{Type: "session.message", SessionID: "session", RunID: "run",
+		Data: json.RawMessage(`{"step":1,"text":"` + strings.Repeat("x", 64<<10) + `"}`)}
+	b.ReportAllocs()
+	for b.Loop() {
+		engine.logEvent(event)
+	}
+}
+
+func TestLogEventFilteringRetainsTerminalBindingCleanup(t *testing.T) {
+	var output strings.Builder
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelError)
+	engine := &Engine{
+		log:    slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: level})),
+		events: newEventBus(), bridge: &diagBridge{},
+	}
+	engine.noteRunStarted("session", "run")
+	engine.logEvent(Event{Type: "run.stopped", SessionID: "session", RunID: "run", Data: json.RawMessage(`{"error":"failed"}`)})
+	if engine.runFor("session") != "" || output.Len() != 0 {
+		t.Fatalf("filtered terminal must clean binding without logging: %q / %s", engine.runFor("session"), output.String())
+	}
+	engine.logEvent(Event{Type: "provider.failed", Data: json.RawMessage(`{"error":"ordinary fixture"}`)})
+	if got := output.String(); !strings.Contains(got, `"level":"ERROR"`) || !strings.Contains(got, "ordinary fixture") {
+		t.Fatalf("enabled ERROR lost its data: %s", got)
+	}
+	output.Reset()
+	engine.noteRunStarted("session", "successor")
+	engine.logEvent(Event{Type: "run.stopped", SessionID: "session", RunID: "run"})
+	if got := engine.runFor("session"); got != "successor" {
+		t.Fatalf("old terminal cleared newer binding: %q", got)
+	}
+	info := Event{Type: "session.message", SessionID: "session", RunID: "successor", Data: json.RawMessage(`{"step":2,"detail":"ordinary"}`)}
+	level.Set(slog.LevelWarn)
+	engine.logEvent(info)
+	if output.Len() != 0 {
+		t.Fatalf("filtered INFO emitted a record: %s", output.String())
+	}
+	level.Set(slog.LevelInfo)
+	engine.logEvent(info)
+	if got := output.String(); !strings.Contains(got, `"level":"INFO"`) || !strings.Contains(got, `"step":2`) || !strings.Contains(got, `"detail":"ordinary"`) {
+		t.Fatalf("enabled INFO lost its attributes: %s", got)
+	}
+}
+
 func TestLogEventDebugFilterPreservesWarningsAndRunCleanup(t *testing.T) {
 	var output strings.Builder
 	level := new(slog.LevelVar)
@@ -765,6 +811,9 @@ func TestEventLevelMapping(t *testing.T) {
 	for _, tc := range cases {
 		if got := eventLevel(tc.event, tc.data); got != tc.want {
 			t.Fatalf("eventLevel(%q, %v) = %v, want %v", tc.event, tc.data, got, tc.want)
+		}
+		if upper := maxEventLevel(tc.event); upper < tc.want {
+			t.Fatalf("maxEventLevel(%q) = %v, cannot be below %v", tc.event, upper, tc.want)
 		}
 	}
 }

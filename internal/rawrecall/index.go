@@ -124,14 +124,15 @@ func (ix *Index) search(query string, k int, logDampLong bool) []UnitHit {
 	if len(terms) == 0 || len(ix.Units) == 0 {
 		return nil
 	}
-	scores := map[int32]float64{}
-	matched := map[int32][]string{}
-	idfs := make([]float64, len(terms))
+	type accumulator struct {
+		score, matchedIDF float64
+		matched           []string
+	}
+	scores := map[int32]accumulator{}
 	totalIDF := 0.0
-	for i, term := range terms {
+	for _, term := range terms {
 		ps := ix.postings[term]
 		idf := ix.idf(len(ps))
-		idfs[i] = idf
 		// Include unseen query terms (df=0) in totalIDF so Coverage honestly reflects partial match
 		// on unanswerable or partially-unseen queries rather than reporting 1.0 on a single common word.
 		totalIDF += idf
@@ -149,24 +150,23 @@ func (ix *Index) search(query string, k int, logDampLong bool) []UnitHit {
 			} else {
 				norm = 1 - ix.params.B + ix.params.B*dl/ix.avgLen
 			}
-			scores[p.unit] += idf * tf * (ix.params.K1 + 1) / (tf + ix.params.K1*norm)
-			matched[p.unit] = append(matched[p.unit], term)
+			a := scores[p.unit]
+			a.score += idf * tf * (ix.params.K1 + 1) / (tf + ix.params.K1*norm)
+			// Distinct query terms arrive in first-occurrence order. This
+			// adds the same numerator in the same order as the former
+			// second pass over matched terms.
+			a.matchedIDF += idf
+			a.matched = append(a.matched, term)
+			scores[p.unit] = a
 		}
 	}
 	hits := make([]UnitHit, 0, len(scores))
-	weight := make(map[string]float64, len(terms))
-	for i, term := range terms {
-		weight[term] = idfs[i]
-	}
-	for u, s := range scores {
-		cov := 0.0
-		for _, term := range matched[u] {
-			cov += weight[term]
-		}
+	for u, a := range scores {
+		cov := a.matchedIDF
 		if totalIDF > 0 {
 			cov /= totalIDF
 		}
-		hits = append(hits, UnitHit{Unit: int(u), Score: s, Coverage: cov, Matched: matched[u]})
+		hits = append(hits, UnitHit{Unit: int(u), Score: a.score, Coverage: cov, Matched: a.matched})
 	}
 	sort.Slice(hits, func(a, b int) bool {
 		if hits[a].Score != hits[b].Score {

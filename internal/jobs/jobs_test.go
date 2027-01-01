@@ -170,7 +170,7 @@ func TestOutputRefreshesCountsWhenWorkerRetiresAfterRead(t *testing.T) {
 				if err == nil || got != (Output{}) {
 					t.Fatalf("acknowledged unavailable retained output: %+v, %v", got, err)
 				}
-			} else if err != nil || got.State != session.JobCompleted || !got.Stdout.Truncated || got.Stdout.Total != 1600 || got.Stdout.Omitted != 576 || got.Stderr.Total != 4 || got.Stderr.Tail != "done" {
+			} else if err != nil || got.State != session.JobCompleted || !got.OutputTruncated || !got.Stdout.Truncated || got.Stdout.Total != 1600 || got.Stdout.Omitted != 576 || got.Stderr.Truncated || got.Stderr.Omitted != 0 || got.Stderr.Total != 4 || got.Stderr.Tail != "done" {
 				t.Fatalf("mixed running snapshot and completed streams: %+v, %v", got, err)
 			}
 		})

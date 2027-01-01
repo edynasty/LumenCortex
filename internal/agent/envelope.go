@@ -527,8 +527,8 @@ func (l *Loop) admit(
 		children := 0
 		shape.View = make([]byte, 0, len(proj.view.items)*session.PrefixViewDigestBytes)
 		for _, item := range proj.view.items {
-			// Historical locators are fenced by their own source interval.
-			if item.kind != viewKindHistory && (fence == nil || item.fence < cursor) {
+			// Locators have their own interval; the fixed repetition hint reads no sources.
+			if item.kind != viewKindHistory && item.kind != viewKindAdvice && (fence == nil || item.fence < cursor) {
 				cursor, fence = item.fence, &cursor
 			}
 			if len(refs)+len(item.refs)+1 > session.MaxEnvelopeRefs {

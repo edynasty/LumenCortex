@@ -246,9 +246,14 @@ func (e *Engine) logEvent(event Event) {
 		return
 	}
 	ctx := context.Background()
-	// Only skip log-only debug events. Payload-dependent levels (tool.end, job.state,
-	// run.stopped) are at least info even with nil data, so they still decode and clean up.
-	if !e.log.Enabled(ctx, slog.LevelDebug) && eventLevel(event.Type, nil) == slog.LevelDebug {
+	if event.Type == "run.stopped" {
+		// A filtered terminal event still owns its trace cleanup. Never clear
+		// a successor's binding (HP1-F11).
+		defer e.forgetRun(event.SessionID, event.RunID)
+	}
+	// The diagnostics handler uses a minimum severity. Payload-dependent
+	// events can produce warnings, so classify their maximum before decoding.
+	if !e.log.Enabled(ctx, maxEventLevel(event.Type)) {
 		return
 	}
 	data := map[string]any{}
@@ -258,6 +263,9 @@ func (e *Engine) logEvent(event Event) {
 		}
 	}
 	level := eventLevel(event.Type, data)
+	if !e.log.Enabled(ctx, level) {
+		return
+	}
 	args := make([]any, 0, 2*len(correlationKeys)+6)
 	if event.SessionID != "" {
 		args = append(args, "session_id", event.SessionID)
@@ -294,10 +302,16 @@ func (e *Engine) logEvent(event Event) {
 		args = append(args, "data", data)
 	}
 	e.log.Log(ctx, level, event.Type, args...)
-	if event.Type == "run.stopped" {
-		// Drop the trace binding only when it still names the run that stopped: a successor's
-		// binding is not this event's to clear (HP1-F11).
-		e.forgetRun(event.SessionID, event.RunID)
+}
+
+// maxEventLevel is the upper bound before payload decoding, not a second
+// logging classification. Keep actual severities in eventLevel.
+func maxEventLevel(eventType string) slog.Level {
+	switch eventType {
+	case "tool.end", "job.state", "run.stopped":
+		return slog.LevelWarn
+	default:
+		return eventLevel(eventType, nil)
 	}
 }
 

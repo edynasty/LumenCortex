@@ -806,6 +806,11 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 // appendRow records a row, read at load or written by the run, so the next window sees it. A row that
 // opens a new turn (endsEcho) drops the previous turn's echo, which no longer counts toward its rows.
 func (r *run) appendRow(seq int64, m protocol.Message) {
+	// Steers, job/worker notifications and gate corrections change the next
+	// request, including when they arrive during admission or a debug pause.
+	if m.Role == "user" && m.Origin != protocol.OriginRepeatedSteps {
+		r.repetition.reset()
+	}
 	if protocol.EndsEcho(m) && len(r.turn) > 0 {
 		for i := len(r.transcript) - 1; i >= 0 && !protocol.EndsEcho(r.transcript[i].Msg); i-- {
 			r.transcript[i].EchoTokens = 0

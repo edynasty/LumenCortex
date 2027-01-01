@@ -10,6 +10,33 @@ import (
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
 
+func TestOutputTruncationTracksMissingBytes(t *testing.T) {
+	const limit = 1024
+	for _, chunks := range [][]int{{767}, {768}, {769}, {512, 512}, {1024}, {1024, 1}} {
+		out, err := newJobOutput(t.TempDir(), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := out.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		var written int64
+		for _, n := range chunks {
+			_, _ = out.stdout.Write(bytes.Repeat([]byte("x"), n))
+			written += int64(n)
+		}
+		n, _, jobCut := out.Totals()
+		stream, _ := out.Read(limit)
+		gap := max(int64(0), written-limit)
+		if n != written || stream.Total != written || jobCut != (gap > 0) ||
+			stream.Truncated != (gap > 0) || stream.Omitted != gap {
+			t.Errorf("writes %v: total=%d streamTotal=%d jobCut=%t streamCut=%t omitted=%d; want gap=%d", chunks, n, stream.Total, jobCut, stream.Truncated, stream.Omitted, gap)
+		}
+	}
+}
+
 func BenchmarkReadStreamLargeTailPreview(b *testing.B) {
 	const retained, preview = 4 << 20, 1024
 	dir := b.TempDir()
@@ -24,7 +51,7 @@ func BenchmarkReadStreamLargeTailPreview(b *testing.B) {
 	want, _ := out.Read(preview)
 	b.ReportAllocs()
 	for b.Loop() {
-		got, err := readStream(dir, "stdout", preview, retained, true)
+		got, err := readStream(dir, "stdout", preview, retained)
 		if err != nil || got != want {
 			b.Fatalf("read preview: got %+v, err=%v", got, err)
 		}
@@ -46,7 +73,7 @@ func TestOutputReadBudgetAcrossTerminalHandoff(t *testing.T) {
 	}
 	const budget = 8192
 	active, _ := out.Read(budget)
-	disk, err := readStream(dir, "stdout", budget, int64(len(data)), false)
+	disk, err := readStream(dir, "stdout", budget, int64(len(data)))
 	if err != nil || active != disk || !active.Truncated || active.Omitted != int64(len(data)-budget) {
 		t.Fatalf("live gap %d (%t), disk gap %d (%t), err=%v", active.Omitted, active.Truncated, disk.Omitted, disk.Truncated, err)
 	}
@@ -67,7 +94,7 @@ func TestOutputPreviewByteBoundaries(t *testing.T) {
 	// budget larger than both files. The disk view must match the live bytes.
 	for _, budget := range []int{1, 6, 11, 12, 20, 1024} {
 		_, live := out.Read(budget)
-		got, err := readStream(dir, "stderr", budget, int64(len(text)), false)
+		got, err := readStream(dir, "stderr", budget, int64(len(text)))
 		if err != nil || got != live || got.Omitted != int64(max(0, len(text)-budget)) {
 			t.Fatalf("budget=%d disk=%+v live=%+v err=%v", budget, got, live, err)
 		}
@@ -76,17 +103,17 @@ func TestOutputPreviewByteBoundaries(t *testing.T) {
 
 func TestOutputPreviewUnavailableRetention(t *testing.T) {
 	dir := t.TempDir()
-	if got, err := readStream(dir, "stdout", 1, 0, false); err != nil || got != (Stream{}) {
+	if got, err := readStream(dir, "stdout", 1, 0); err != nil || got != (Stream{}) {
 		t.Fatalf("never started: %+v, %v", got, err)
 	}
-	if got, err := readStream(dir, "stdout", 1, 1, false); err == nil || got != (Stream{}) {
+	if got, err := readStream(dir, "stdout", 1, 1); err == nil || got != (Stream{}) {
 		t.Fatalf("missing nonempty stream: %+v, %v", got, err)
 	}
 	// Even a zero-byte prefix budget cannot turn a directory into a valid head.
 	if err := os.Mkdir(filepath.Join(dir, "stdout.head"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readStream(dir, "stdout", 1, 0, false); err == nil || got != (Stream{}) {
+	if got, err := readStream(dir, "stdout", 1, 0); err == nil || got != (Stream{}) {
 		t.Fatalf("unreadable head: %+v, %v", got, err)
 	}
 }
@@ -119,7 +146,7 @@ func TestOutputPreviewAcrossTailReplacement(t *testing.T) {
 	if got, err := readStreamRange(peer, 3, true); err != nil || string(got) != "old" {
 		t.Fatalf("open generation: %q, %v", got, err)
 	}
-	got, err := readStream(dir, "stdout", 4, 7, false)
+	got, err := readStream(dir, "stdout", 4, 7)
 	if err != nil || got != (Stream{Head: "o", Tail: "new", Total: 7, Truncated: true, Omitted: 3}) {
 		t.Fatalf("new generation: %+v, %v", got, err)
 	}
@@ -147,7 +174,7 @@ func TestOutputWrappedTailAcrossPromotionAndFlush(t *testing.T) {
 		t.Helper()
 		for _, budget := range []int{limit, 2048, 64} {
 			live, _ := out.Read(budget)
-			disk, err := readStream(dir, "stdout", budget, int64(end), true)
+			disk, err := readStream(dir, "stdout", budget, int64(end))
 			if err != nil || live != disk || live.Total != int64(end) || live.Omitted != int64(end-budget) || !live.Truncated ||
 				live.Head != string(data[:budget/4]) || live.Tail != string(data[end-3*budget/4:end]) {
 				t.Fatalf("wrong prefix or suffix at %d with budget %d: live=%d disk=%d err=%v", end, budget, live.Total, disk.Total, err)

@@ -511,11 +511,11 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 		out.Job = job
 	}
 	dir := m.jobDir(id)
-	out.Stdout, err = readStream(dir, "stdout", maxBytes, job.StdoutBytes, job.OutputTruncated)
+	out.Stdout, err = readStream(dir, "stdout", maxBytes, job.StdoutBytes)
 	if err != nil {
 		return Output{}, err
 	}
-	out.Stderr, err = readStream(dir, "stderr", maxBytes, job.StderrBytes, job.OutputTruncated)
+	out.Stderr, err = readStream(dir, "stderr", maxBytes, job.StderrBytes)
 	if err != nil {
 		return Output{}, err
 	}
