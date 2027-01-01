@@ -99,6 +99,7 @@ func (e *Engine) VerifyAndPublishDeliveryRef(ctx context.Context, home *session.
 		return p.finish(ctx, "blocked", "delivery_unavailable")
 	}
 	if head != m.ExpectedOldOID {
+		p.claim.ObservedOID = head
 		return p.finish(ctx, "superseded_base", "base_changed")
 	}
 	if err = e.store.CheckDeliverySource(ctx, m.Job); err != nil {
@@ -246,6 +247,12 @@ func (p *publication) observe(ctx context.Context, reclaimed bool) error {
 		}
 		return p.finish(inspect, "applied", reason)
 	case "superseded_base":
+		if m.EnvelopeID != "" {
+			p.claim.ObservedOID, err = p.ref.Current(inspect)
+			if err != nil {
+				return p.finish(inspect, "outcome_unknown", "unproven_history")
+			}
+		}
 		return p.finish(inspect, outcome, "base_changed")
 	case "unchanged":
 		// Observe returns unchanged only after fencing any old child AND proving

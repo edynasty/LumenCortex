@@ -3,10 +3,11 @@ package toolset
 import "github.com/edynasty/LumenCortex/protocol"
 
 const (
-	ToolWorkspaceList     = "workspace_list"
-	ToolWorkspaceDispatch = "workspace_dispatch"
-	ToolWorkspaceSteer    = "workspace_steer"
-	ToolWorkspaceCancel   = "workspace_cancel"
+	ToolWorkspaceOrderDerive = "workspace_order_derive"
+	ToolWorkspaceList        = "workspace_list"
+	ToolWorkspaceDispatch    = "workspace_dispatch"
+	ToolWorkspaceSteer       = "workspace_steer"
+	ToolWorkspaceCancel      = "workspace_cancel"
 )
 
 // WorkspaceSpecs are private Home operations. Keep the order and content
@@ -19,4 +20,22 @@ func WorkspaceSpecs() []protocol.ToolSpec {
 		{Name: ToolWorkspaceSteer, Permission: PermissionState, Description: "Queue a previously submitted instruction for the exact native dispatch. Call alone. Queued does not mean observed.", Parameters: obj(map[string]any{"dispatchId": str(), "expectedControlRevision": revision, "instructionRef": str()}, "dispatchId", "expectedControlRevision", "instructionRef")},
 		{Name: ToolWorkspaceCancel, Permission: PermissionState, Description: "Request cancellation of one dispatch by revision. Call alone. This does not undo effects or prove cleanup.", Parameters: obj(map[string]any{"dispatchId": str(), "expectedControlRevision": revision, "reason": map[string]any{"type": "string", "enum": []string{"no_longer_needed", "scope_changed", "owner_request"}}}, "dispatchId", "expectedControlRevision", "reason")},
 	}
+}
+
+// Keep live identities, ceilings and order refs in bounded tool results,
+// never in a tool definition shared by consecutive control requests.
+func DeriveOrderSpec() protocol.ToolSpec {
+	number := map[string]any{"type": "integer", "minimum": 0}
+	limits := map[string]any{"externalFallback": map[string]any{"type": "boolean"}}
+	for _, k := range []string{"maxRequests", "maxTools", "maxWallMs", "maxChangedFiles", "maxChangeBytes", "maxPatchBytes", "deadlineMs", "verifyMs"} {
+		limits[k] = number
+	}
+	list := map[string]any{"type": "array", "items": str(), "maxItems": 32}
+	return protocol.ToolSpec{Name: ToolWorkspaceOrderDerive, Permission: PermissionState, Description: "Derive a narrower order from the active envelope returned by workspace_list. Call alone. Use [] for read-only paths. Omit limits and guardChecks to inherit their approved values. An order is not a dispatch: pass the returned workOrderRef to workspace_dispatch.", Parameters: obj(map[string]any{"envelopeId": str(), "expectedRevision": map[string]any{"type": "integer", "minimum": 1}, "objective": str(), "harness": map[string]any{"type": "string", "enum": []string{"lcx", "omp"}}, "paths": list, "guardChecks": list, "limits": obj(limits)}, "envelopeId", "expectedRevision", "objective", "harness", "paths")}
+}
+
+const ToolReportContractDrift = "report_contract_drift"
+
+func ContractDriftSpec() protocol.ToolSpec {
+	return protocol.ToolSpec{Name: ToolReportContractDrift, Permission: PermissionState, Description: "Stop this worker because its assigned contract no longer applies. Call alone. No progress or success is certified.", Parameters: obj(map[string]any{})}
 }

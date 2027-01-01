@@ -43,7 +43,9 @@ $$
 
 `runtime.Engine.VerifyAndApply` separately records branch, HEAD, index tree and disk evidence in `host_command_receipts`. For $U=\{\text{issuing},\text{partial},\text{outcome_unknown}\}$, `apply_state` in $U$ forbids generic ACK, recycling and downgrade. A partial checkout is never automatically repaired.
 
-**Planned: Slices C–E.** C–E plan `session.AvailableBudget`, `settleDispatchBudget`, `ReconcileFrozenDispatch` and `ReduceGoal` with the following scope and reconciliation rules:
+**Implemented: Slice C (0053, Host 1.23).** `session.Store.EnvelopeCommand` rotates at most one active envelope per Goal. `session.verifyDerivedOrderAgainstEnvelope` binds the actual issuer, authorization generation, workspace incarnation, scope, approved checks and expiry. The first control turn can derive an order with no order preloaded. An eligible last candidate can publish without a further model request; exactly one manual approval or active envelope must authorize issuance.
+
+`session.AvailableBudget` and `dispatchCapacity` check every applicable limit. On handoff the attempt is charged once, and promotion excludes only the conditional row it replaces. `dispatchAccount.withEvidence`, `settleDispatchBudget` and `session.Store.ReconcileFrozenDispatch` use the original reservation and UTC window:
 
 $$
 A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
@@ -57,7 +59,11 @@ $$
 
 For scope $x$ and dimension $d$ (counts or milliseconds), deduct settled, unknown and live reservations including control turns, excluding only the exact replaced members of $B$. Settlement uses this row's prior contribution only. $u$ means known usage; zero start sets $E=0,u=1$. Clamp only billed time and isolate unconfirmed cleanup separately. Completion requires all $1..62$ current criteria, no live writer, pending publication or unresolved effects; never accumulate passes across commits.
 
-B–D `ReduceGoal` separates `paused / waiting_dispatch`, `waiting_publish` and `waiting_reconcile`. Recompute after last-slot withdrawal, human decision and reconciliation; none means `blocked`. Target distinguishes executor exit from checkout cleanup; `cancelled` does not prove exit. With proven non-start, cleanup and no result, atomically seal a cancellation receipt for Home settlement. E uses one `PurposeVision` per fallback image plus one primary request:
+For $L=10,S=2,U=0,R=6$, 2 remain, not 8. A known bill with unconfirmed effects freezes the row, not unused quota; unknown usage retains $Q-E$ even after cleanup. Counts over the cap are protocol faults. For nonnegative elapsed time, `overrun_ms` is the excess over billed time. `session.ReduceGoal` separates `waiting_dispatch`, `waiting_publish` and `waiting_reconcile` (stored as paused without a due time). Only a current, complete acceptance bitmap can close the Goal. `session.Store.UpdateGoalBudgetV2` checks old caps, revisions and the exhaustion reason; it preserves the signed digest and does not invent an Episode for an idle watch.
+
+The Target distinguishes executor exit from checkout cleanup. Cancellation alone proves neither. `session.Store.ResolveDispatchHold` fences the old owner and settles a local command; only proven non-start permits a missing zero-use cancellation receipt. `report_contract_drift` stops a managed worker without certifying its output. `runtime.RunSupervisor.RespawnDriftedTask` reuses the parent work unit; a second drifting revision needs human review.
+
+**Planned: Slices D–E.** Multiple slots and per-image `PurposeVision` fallback are not enabled. The proposed request count is:
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

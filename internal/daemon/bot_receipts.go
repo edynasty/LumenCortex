@@ -14,9 +14,9 @@ import (
 func (d *Daemon) recoverGlobalReceipts(ctx context.Context) error {
 	g := d.globalReceipts
 	rows, err := g.db.QueryContext(ctx, `SELECT namespace, command_id, principal_id, intent_digest, method
-		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%' OR method IN (?,?))`, GlobalControlWorkspace,
+		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%' OR method LIKE 'bot.delegation.%' OR method IN (?,?,?))`, GlobalControlWorkspace,
 		hostapi.MethodBotTurnStart, hostapi.MethodBotChatSend, hostapi.MethodCardAnswer, hostapi.MethodCardCancel, hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject,
-		hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke, hostapi.MethodNotificationChannelTest, hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery)
+		hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke, hostapi.MethodNotificationChannelTest, hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2)
 	if err != nil {
 		return err
 	}
@@ -62,6 +62,20 @@ func (b *managedBot) recoverCommand(ctx context.Context, rec session.HostCommand
 		return nil
 	}
 	s := b.engine.BotStore()
+	if rec.Method == hostapi.MethodGoalBudgetUpdateV2 {
+		r, err := s.GoalBudgetUpdate(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.PrincipalID, rec.IntentDigest)
+		if err == nil {
+			return hostapi.GoalResult(r)
+		}
+		return nil
+	}
+	if action, ok := strings.CutPrefix(rec.Method, "bot.delegation."); ok {
+		r, err := s.EnvelopeOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.PrincipalID, rec.IntentDigest, action)
+		if err == nil {
+			return envelopeResult(b.id, r)
+		}
+		return nil
+	}
 	if rec.Method == hostapi.MethodGoalCreateV2 || rec.Method == hostapi.MethodGoalCreateDelivery {
 		creation := s.GoalCreation
 		if rec.Method == hostapi.MethodGoalCreateDelivery {

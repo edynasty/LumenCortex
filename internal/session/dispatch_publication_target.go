@@ -36,7 +36,7 @@ func checkDeliverySource(ctx context.Context, q rowQuerier, j dispatch.Job) erro
 	}
 	var ok bool
 	err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatch_tickets t JOIN sessions s ON s.id=t.session_id
-  WHERE t.home=? AND t.dispatch_id=? AND t.seal_state='pinned' AND t.candidate_oid=? AND t.candidate_tree=?
+  WHERE t.home=? AND t.dispatch_id=? AND t.seal_state='pinned' AND t.executor_unconfirmed=0 AND t.effect_unconfirmed=0 AND t.candidate_oid=? AND t.candidate_tree=?
   AND t.spec_version=2 AND t.acceptance_mode='checks' AND t.base_oid=? AND t.state='settled'
   AND EXISTS(SELECT 1 FROM dispatch_effects e WHERE e.home=t.home AND e.dispatch_id=t.dispatch_id AND effect='candidate_pin' AND stage='confirmed')
   AND NOT EXISTS(SELECT 1 FROM source_fences f WHERE f.scope_kind IN ('session','privacy') AND f.scope_ref=t.session_id))`, j.Home, j.ID, e.Certificate.SubjectOID, e.Certificate.TreeOID, e.Certificate.BaseOID).Scan(&ok)
@@ -80,7 +80,7 @@ func (s *Store) PublishedDelivery(ctx context.Context, goalID, oid string) (Publ
 	var raw []byte
 	err := s.db.QueryRowContext(ctx, `SELECT json_extract(t.verify_step,'$.published') FROM dispatch_tickets t
  JOIN dispatch_results r USING(home,dispatch_id) JOIN sessions s ON s.id=t.session_id
- WHERE t.incarnation=? AND t.spec_version=2 AND t.seal_state='pinned' AND t.state='settled'
+ WHERE t.incarnation=? AND t.spec_version=2 AND t.seal_state='pinned' AND t.executor_unconfirmed=0 AND t.effect_unconfirmed=0 AND t.state='settled'
  AND json_extract(t.verify_step,'$.published.GoalID')=? AND json_extract(t.verify_step,'$.published.SubjectOID')=?
  AND json_extract(t.verify_step,'$.published.SourceDigest')=r.digest AND json_extract(r.evidence,'$.Digest')=r.digest
  AND NOT EXISTS(SELECT 1 FROM source_fences WHERE scope_kind IN ('session','privacy') AND scope_ref=t.session_id)`, s.DBIncarnation(), goalID, oid).Scan(&raw)

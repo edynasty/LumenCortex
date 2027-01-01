@@ -47,6 +47,15 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	MethodGoalBudgetUpdateV2:           {MethodGoalBudgetUpdateV2, ExposureIPC, MutationGlobalControl, true, "increase signed budget"},
+	MethodDelegationPrepare:            {MethodDelegationPrepare, ExposureIPC, MutationGlobalControl, true, "prepare delegation"},
+	MethodDelegationAuthorize:          {MethodDelegationAuthorize, ExposureIPC, MutationGlobalControl, true, "authorize delegation"},
+	MethodDelegationRevoke:             {MethodDelegationRevoke, ExposureIPC, MutationGlobalControl, true, "withdraw delegation"},
+	MethodDelegationList:               {MethodDelegationList, ExposureIPC, MutationNone, false, "read sealed delegations"},
+	MethodWorktreesDispatchHolds:       {MethodWorktreesDispatchHolds, ExposureIPC, MutationNone, false, "inspect Target holds"},
+	MethodWorktreesResolveDispatchHold: {MethodWorktreesResolveDispatchHold, ExposureIPC, MutationDurableReceipt, true, "resolve Target hold"},
+	MethodHubRespawnDriftedTask:        {MethodHubRespawnDriftedTask, ExposureIPC, MutationDurableReceipt, true, "reassign drifted unit"},
+
 	MethodGoalCreateDelivery:      {MethodGoalCreateDelivery, ExposureIPC, MutationGlobalControl, true, "create a delivery goal"},
 	MethodDispatchMerge:           {MethodDispatchMerge, ExposureIPC, MutationGlobalControl, true, "approve publication"},
 	MethodDispatchMerges:          {MethodDispatchMerges, ExposureIPC, MutationNone, false, "review pending and published candidates"},

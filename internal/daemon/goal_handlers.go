@@ -14,6 +14,8 @@ import (
 
 func goalTarget(p any) (botID, goalID string) {
 	switch r := p.(type) {
+	case *hostapi.GoalBudgetUpdateRequestV2:
+		return r.BotID, r.GoalID
 	case *hostapi.GoalCreateRequestV2:
 		return r.BotID, ""
 	case *hostapi.GoalQuery:
@@ -43,7 +45,7 @@ func goalTarget(p any) (botID, goalID string) {
 // be dropped by omitting optional requiredCapabilities on a request.
 func goalRequired(method string) []string {
 	switch method {
-	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
+	case hostapi.MethodGoalBudgetUpdateV2, hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
 		return []string{hostapi.CapGoalAuthorize}
 	case hostapi.MethodGoalCreate:
 		return []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead}
@@ -94,6 +96,28 @@ func (m *botManager) executeGoal(ctx context.Context, c *AuthenticatedClient, me
 		return b.listGoals(ctx, c, r)
 	}
 	var g session.Goal
+	if r, ok := p.(*hostapi.GoalBudgetUpdateRequestV2); ok {
+		if effect == nil {
+			return nil, session.ErrInvalid
+		}
+		op := session.NativeCommandID(effect.base, s.DBIncarnation())
+		intent := effect.base.IntentDigest
+		if previous, err := s.GoalBudgetUpdate(ctx, op, c.ClientID, intent); !errors.Is(err, session.ErrNotFound) {
+			return hostapi.GoalResult(previous), err
+		}
+		if _, err := b.visibleGoal(ctx, c, id); err != nil {
+			return nil, err
+		}
+		limits := func(l hostapi.BudgetCeiling) session.BudgetLimits {
+			return session.BudgetLimits{CampaignLimits: session.CampaignLimits(l.Limits), MaxExtDispatches: l.MaxExtDispatches, MaxExtWallMS: l.MaxExtWallMS}
+		}
+		u := session.BudgetUpdate{BotID: botID, GoalID: id, Revision: r.ExpectedRevision, Digest: r.ExpectedDigest, RoutineID: r.RoutineID, RoutineDigest: r.RoutineDigest, GrantID: r.GrantID, GrantRevision: r.GrantRevision, RoutineRevision: r.RoutineRevision, Before: limits(r.Before), After: limits(r.After)}
+		receipt, err := s.UpdateGoalBudgetV2(ctx, u, op, c.ClientID, intent)
+		if err == nil {
+			b.engine.WakeGoals()
+		}
+		return hostapi.GoalResult(receipt), err
+	}
 	if r, ok := p.(*hostapi.GoalCreateRequestV2); ok {
 		if effect == nil {
 			return nil, session.ErrInvalid
@@ -160,7 +184,11 @@ func (m *botManager) executeGoal(ctx context.Context, c *AuthenticatedClient, me
 	}
 	if g.AcceptanceVersion == 2 {
 		switch method.Name {
-		case hostapi.MethodGoalGet, hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume, hostapi.MethodSessionContinuousSet:
+		case hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
+			if effectiveIPCMinor(ctx) < 23 || g.Mode != "continuous" {
+				return nil, session.ErrInvalidTransition
+			}
+		case hostapi.MethodGoalGet, hostapi.MethodSessionContinuousSet:
 			return nil, session.ErrInvalidTransition
 		}
 	}
@@ -171,11 +199,19 @@ func (m *botManager) executeGoal(ctx context.Context, c *AuthenticatedClient, me
 	case *hostapi.GoalControlRequest:
 		switch method.Name {
 		case hostapi.MethodGoalAuthorize:
-			g, err = b.authorizeGoal(ctx, c, g, r.Revision)
+			if g.AcceptanceVersion == 2 {
+				g, err = s.GoalControl(ctx, id, r.Revision, "authorize_delegated")
+			} else {
+				g, err = b.authorizeGoal(ctx, c, g, r.Revision)
+			}
 		case hostapi.MethodGoalPause:
 			g, err = s.GoalControl(ctx, id, r.Revision, "pause")
 		case hostapi.MethodGoalResume:
-			g, err = s.GoalControl(ctx, id, r.Revision, "resume")
+			action := "resume"
+			if g.AcceptanceVersion == 2 {
+				action = "resume_delegated"
+			}
+			g, err = s.GoalControl(ctx, id, r.Revision, action)
 		case hostapi.MethodGoalCancel:
 			g, err = s.GoalControl(ctx, id, r.Revision, "cancel")
 		case hostapi.MethodGoalEffectInspect:
@@ -268,7 +304,13 @@ func (b *managedBot) queryGoal(ctx context.Context, c *AuthenticatedClient, g se
 	switch method {
 	case hostapi.MethodGoalGet, hostapi.MethodGoalBudgetGet, hostapi.MethodGoalGetV2, hostapi.MethodGoalBudgetGetV2:
 		budget := hostapi.GoalBudgetView{Limits: hostapi.CampaignLimits(g.Limits), Attempts: g.Budget.Attempts, Requests: g.Budget.Requests, Tools: g.Budget.Tools, ActiveMS: g.Budget.ActiveMS, UnknownRequests: g.Budget.UnknownRequests, UnknownMS: g.Budget.UnknownMS}
-		if g.ActiveAttempt != "" {
+		if method == hostapi.MethodGoalGetV2 || method == hostapi.MethodGoalBudgetGetV2 {
+			av, err := s.AvailableBudget(ctx, g)
+			if err != nil {
+				return nil, err
+			}
+			budget.ReservedRequests, budget.ReservedTools, budget.ReservedMS = av.Reserved.Requests, av.Reserved.Tools, av.Reserved.ActiveMS
+		} else if g.ActiveAttempt != "" {
 			a, err := s.GoalAttempt(ctx, g.ActiveAttempt)
 			if err != nil {
 				return nil, err

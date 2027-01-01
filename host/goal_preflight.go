@@ -13,6 +13,8 @@ import (
 func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 	var req any
 	switch method {
+	case hostapi.MethodGoalBudgetUpdateV2:
+		req = &hostapi.GoalBudgetUpdateRequestV2{}
 	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
 		req = &hostapi.GoalCreateRequestV2{}
 	case hostapi.MethodGoalGetV2, hostapi.MethodGoalBudgetGetV2:
@@ -48,6 +50,8 @@ func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 func validGoalRequest(method string, req any) bool {
 	id := hostapi.ValidGoalID
 	switch p := req.(type) {
+	case *hostapi.GoalBudgetUpdateRequestV2:
+		return id(p.BotID) && id(p.GoalID) && hostapi.ValidP4Digest(p.ExpectedDigest) && p.ExpectedRevision > 0 && p.After.Limits.Valid() && p.Before.Limits.Valid() && ((p.RoutineID == "" && p.RoutineDigest == "" && p.GrantID == "" && p.GrantRevision == 0 && p.RoutineRevision == 0) || (id(p.RoutineID) && id(p.GrantID) && p.GrantRevision > 0 && p.RoutineRevision > 0 && hostapi.ValidP4Digest(p.RoutineDigest)))
 	case *hostapi.GoalQuery:
 		return id(p.BotID) && id(p.GoalID)
 	case *hostapi.GoalCreateRequestV2:

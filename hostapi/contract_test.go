@@ -433,7 +433,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4" && m.Since != "1.5" && m.Since != "1.6" && m.Since != "1.7" && m.Since != "1.8" && m.Since != "1.10" && m.Since != "1.11" && m.Since != "1.12" && m.Since != "1.14" && m.Since != "1.15" && m.Since != "1.16" && m.Since != "1.17" && m.Since != "1.18" && m.Since != "1.19" && m.Since != "1.20" && m.Since != "1.21" && m.Since != "1.22") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4" && m.Since != "1.5" && m.Since != "1.6" && m.Since != "1.7" && m.Since != "1.8" && m.Since != "1.10" && m.Since != "1.11" && m.Since != "1.12" && m.Since != "1.14" && m.Since != "1.15" && m.Since != "1.16" && m.Since != "1.17" && m.Since != "1.18" && m.Since != "1.19" && m.Since != "1.20" && m.Since != "1.21" && m.Since != "1.22" && m.Since != "1.23") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -502,7 +502,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}, {schemaV15Path, 5}, {schemaV16Path, 6}, {"schema/host-api-v1.7.json", 7}, {"schema/host-api-v1.8.json", 8}, {"schema/host-api-v1.9.json", 9}, {"schema/host-api-v1.10.json", 10}, {"schema/host-api-v1.11.json", 11}, {"schema/host-api-v1.12.json", 12}, {"schema/host-api-v1.13.json", 13}, {"schema/host-api-v1.14.json", 14}, {"schema/host-api-v1.15.json", 15}, {"schema/host-api-v1.16.json", 16}, {"schema/host-api-v1.17.json", 17}, {"schema/host-api-v1.18.json", 18}, {"schema/host-api-v1.19.json", 19}, {"schema/host-api-v1.20.json", 20}, {"schema/host-api-v1.21.json", 21}, {"schema/host-api-v1.22.json", 22}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}, {schemaV15Path, 5}, {schemaV16Path, 6}, {"schema/host-api-v1.7.json", 7}, {"schema/host-api-v1.8.json", 8}, {"schema/host-api-v1.9.json", 9}, {"schema/host-api-v1.10.json", 10}, {"schema/host-api-v1.11.json", 11}, {"schema/host-api-v1.12.json", 12}, {"schema/host-api-v1.13.json", 13}, {"schema/host-api-v1.14.json", 14}, {"schema/host-api-v1.15.json", 15}, {"schema/host-api-v1.16.json", 16}, {"schema/host-api-v1.17.json", 17}, {"schema/host-api-v1.18.json", 18}, {"schema/host-api-v1.19.json", 19}, {"schema/host-api-v1.20.json", 20}, {"schema/host-api-v1.21.json", 21}, {"schema/host-api-v1.22.json", 22}, {"schema/host-api-v1.23.json", 23}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -671,6 +671,9 @@ func generateSchema(minor int) map[string]any {
 						continue
 					}
 					props[jname] = define(f.Type)
+					if v123DTOs[name] {
+						v123Constraints(name, jname, props[jname].(map[string]any))
+					}
 					if v122DTOs[name] && requests[name] {
 						v122Constraints(name, jname, props[jname].(map[string]any))
 					}
@@ -786,7 +789,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) || (minor < 5 && v15DTOs[name]) || (minor < 6 && v16DTOs[name]) || (minor < 7 && v17DTOs[name]) || (minor < 8 && v18DTOs[name]) || (minor < 10 && v110DTOs[name]) || (minor < 11 && v111DTOs[name]) || (minor < 12 && v112DTOs[name]) || (minor < 14 && v114DTOs[name]) || (minor < 15 && v115DTOs[name]) || (minor < 16 && v116DTOs[name]) || (minor < 17 && v117DTOs[name]) || (minor < 18 && v118DTOs[name]) || (minor < 19 && v119DTOs[name]) || (minor < 20 && v120DTOs[name]) || (minor < 21 && v121DTOs[name]) || (minor < 22 && v122DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) || (minor < 5 && v15DTOs[name]) || (minor < 6 && v16DTOs[name]) || (minor < 7 && v17DTOs[name]) || (minor < 8 && v18DTOs[name]) || (minor < 10 && v110DTOs[name]) || (minor < 11 && v111DTOs[name]) || (minor < 12 && v112DTOs[name]) || (minor < 14 && v114DTOs[name]) || (minor < 15 && v115DTOs[name]) || (minor < 16 && v116DTOs[name]) || (minor < 17 && v117DTOs[name]) || (minor < 18 && v118DTOs[name]) || (minor < 19 && v119DTOs[name]) || (minor < 20 && v120DTOs[name]) || (minor < 21 && v121DTOs[name]) || (minor < 22 && v122DTOs[name]) || (minor < 23 && v123DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -831,8 +834,8 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID, hostapi.SchemaV15ID, hostapi.SchemaV16ID, hostapi.SchemaV17ID, hostapi.SchemaV18ID, hostapi.SchemaV19ID, hostapi.SchemaV110ID, hostapi.SchemaV111ID, hostapi.SchemaV112ID, hostapi.SchemaV113ID, hostapi.SchemaV114ID, hostapi.SchemaV115ID, hostapi.SchemaV116ID, hostapi.SchemaV117ID, hostapi.SchemaV118ID, hostapi.SchemaV119ID, hostapi.SchemaV120ID, hostapi.SchemaV121ID, hostapi.SchemaV122ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "1.22"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID, hostapi.SchemaV15ID, hostapi.SchemaV16ID, hostapi.SchemaV17ID, hostapi.SchemaV18ID, hostapi.SchemaV19ID, hostapi.SchemaV110ID, hostapi.SchemaV111ID, hostapi.SchemaV112ID, hostapi.SchemaV113ID, hostapi.SchemaV114ID, hostapi.SchemaV115ID, hostapi.SchemaV116ID, hostapi.SchemaV117ID, hostapi.SchemaV118ID, hostapi.SchemaV119ID, hostapi.SchemaV120ID, hostapi.SchemaV121ID, hostapi.SchemaV122ID, hostapi.SchemaV123ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "1.22", "1.23"}[minor]
 	transports := []string{hostapi.TransportEmbedded}
 	durability := []string{hostapi.ReceiptDurabilityProcess}
 	if minor >= 3 {

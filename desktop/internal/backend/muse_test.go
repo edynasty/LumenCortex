@@ -188,3 +188,23 @@ func TestMuseGlobalAccessAndReceipts(t *testing.T) {
 		t.Fatal("revoked client received private state", r.Code)
 	}
 }
+
+func TestDelegationMuseNegotiation(t *testing.T) {
+	old, _ := deliveryClient(t, "1.22")
+	current, _ := deliveryClient(t, "1.23")
+	restricted, _ := deliveryClient(t, "1.23", hostapi.CapDispatchExecute, hostapi.CapExecutionIntent, hostapi.CapBotMemoryRead)
+	for _, name := range []string{"DelegationPrepare", "DelegationAuthorize", "DelegationList", "DelegationRevoke", "GoalBudgetUpdateV2"} {
+		op, ok := museOperations[name]
+		if !ok || op.durable != (name != "DelegationList") || len(museMissing(current, op)) != 0 || !slices.Equal(museMissing(old, op), []string{"Host 1.23"}) {
+			t.Fatal(name)
+		}
+	}
+	if len(museMissing(restricted, museOperations["DelegationRevoke"])) != 0 || len(museMissing(restricted, museOperations["DelegationAuthorize"])) == 0 {
+		t.Fatal("control and execution conflated")
+	}
+	for _, name := range []string{"DispatchHolds", "ResolveDispatchHold", "RespawnDriftedHubTask"} {
+		if _, ok := museOperations[name]; ok {
+			t.Fatalf("%s leaked to global operations", name)
+		}
+	}
+}

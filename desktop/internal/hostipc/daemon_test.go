@@ -573,6 +573,12 @@ func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
 	if v17 != 29 {
 		t.Fatalf("%d 1.7 methods, want 29", v17)
 	}
+	for _, name := range []string{hostapi.MethodGoalBudgetUpdateV2, hostapi.MethodDelegationPrepare, hostapi.MethodDelegationAuthorize, hostapi.MethodDelegationRevoke, hostapi.MethodDelegationList, hostapi.MethodWorktreesDispatchHolds, hostapi.MethodWorktreesResolveDispatchHold, hostapi.MethodHubRespawnDriftedTask} {
+		m, ok := hostapi.LookupMethod(name)
+		if !ok || hostapi.MethodAvailableAt(m, 22) || !hostapi.MethodAvailableAt(m, 23) {
+			t.Fatalf("%s must first be available at Host API 1.23", name)
+		}
+	}
 	for _, name := range []string{
 		hostapi.MethodGoalCreateDelivery, hostapi.MethodDispatchMerge, hostapi.MethodDispatchMerges,
 		hostapi.MethodDispatchCancelMerge, hostapi.MethodDispatchResolveMerge,

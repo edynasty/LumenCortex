@@ -190,6 +190,12 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"GitCommitDetail":          reflect.TypeOf(backend.GitCommitDetail{}),
 		// The bridge accepts no attachment ID or scope from the page.
 		"WorktreeVerifyApplyRequest": reflect.TypeOf(backend.WorktreeVerifyApplyRequest{}),
+		"DispatchHoldQuery":          reflect.TypeOf(backend.DispatchHoldQuery{}),
+		"DispatchHoldResolution":     reflect.TypeOf(backend.DispatchHoldResolution{}),
+		"HubRespawnDriftedRequest":   reflect.TypeOf(backend.HubRespawnDriftedRequest{}),
+		"DispatchHoldView":           reflect.TypeOf(hostapi.DispatchHoldView{}),
+		"DispatchHoldPage":           reflect.TypeOf(hostapi.DispatchHoldPage{}),
+		"DispatchHoldReceipt":        reflect.TypeOf(hostapi.DispatchHoldReceipt{}),
 		"WorktreeApplyResolution":    reflect.TypeOf(backend.WorktreeApplyResolution{}),
 		"WorktreesVerifyApplyView":   reflect.TypeOf(hostapi.WorktreesVerifyApplyView{}),
 		// DT04-CR-04: the redacted plugin catalog the Host answers, as the page reads it.

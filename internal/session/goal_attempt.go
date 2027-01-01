@@ -11,7 +11,7 @@ var ErrGoalBudget = errors.New("campaign budget unavailable")
 
 func (b CampaignBudget) Exhausted(ms int64) string {
 	switch {
-	case b.UnknownRequests > 0 || b.UnknownMS > 0:
+	case b.unknown() != (BudgetUnits{}):
 		return "budget_unknown"
 	case ms >= b.Limits.DeadlineMS:
 		return "budget_deadline"
@@ -64,7 +64,7 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 			return ErrBotConflict
 		}
 		if g.State == "ready" && g.Reason == "reduce_pending" {
-			if err := reducePublication(ctx, c, id, ms); err != nil {
+			if err := reduceAfterFact(ctx, c, id, ms); err != nil {
 				return err
 			}
 			// The caller must refetch the reduced revision. A SQL wake-up
@@ -93,27 +93,48 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 		if busy {
 			return ErrBotBusy
 		}
-		b, l := g.Budget, g.Limits
-		if reason := b.Exhausted(ms); reason != "" {
-			state := "budget_exhausted"
-			if reason == "budget_unknown" {
-				state = "blocked"
+		budget, err := AvailableBudget(ctx, c, g, r, ms)
+		if err != nil {
+			return err
+		}
+		if budget.Reason != "" {
+			if err := reduceAfterFact(ctx, c, id, ms); err != nil {
+				return err
 			}
-			if _, err := c.ExecContext(ctx, `UPDATE goals SET state=?,reason=?,due_ms=NULL,updated_ms=?,revision=revision+1 WHERE goal_id=?`, state, reason, ms, id); err != nil {
+			live, err := readGoal(ctx, c, id)
+			if err != nil {
+				return err
+			}
+			if live.Revision != g.Revision || live.State != "ready" {
+				return commitThen{ErrGoalBudget}
+			}
+			state, reason := "budget_exhausted", budget.Reason
+			var due any
+			switch reason {
+			case "budget_episode":
+				state = "blocked"
+				if err := updateOne(ctx, c, `UPDATE goal_episodes SET state='blocked' WHERE episode_id=? AND state='active'`, []any{g.EpisodeID}); err != nil {
+					return err
+				}
+			case "budget_window":
+				state, due = "ready", min(budget.NextWindowMS, g.Limits.DeadlineMS)
+			case "budget_unknown":
+				state = "blocked"
+				if g.AcceptanceVersion == 2 {
+					state, reason = "paused", "waiting_reconcile"
+				}
+			case "waiting_dispatch":
+				state = "paused"
+			}
+			if err := updateOne(ctx, c, `UPDATE goals SET state=?,reason=?,due_ms=?,updated_ms=?,revision=revision+1 WHERE goal_id=? AND revision=?`, []any{state, reason, due, ms, id, g.Revision}); err != nil {
 				return err
 			}
 			return commitThen{ErrGoalBudget}
 		}
+		free := budget.Available
 		a = GoalAttempt{GoalID: id, EpisodeID: g.EpisodeID, Owner: owner, Fence: g.Fence + 1, State: "reserved", PolicyRevision: g.PolicyRevision, StartedMS: ms, LeaseMS: ms + 300000,
-			DeadlineMS: min(l.DeadlineMS, ms+120000, ms+l.ActiveMS-b.ActiveMS), RequestLimit: min(8, l.Requests-b.Requests), ToolLimit: min(8, l.Tools-b.Tools)}
+			DeadlineMS: min(g.Limits.DeadlineMS, ms+120000, ms+free.ActiveMS), RequestLimit: min(8, free.Requests), ToolLimit: max(0, min(8, free.Tools))}
 		metered := r.Spec.EpisodeLimits != nil || r.Spec.Window != nil
-		var window sql.NullInt64
-		if metered {
-			window, err = reserveRoutineQuota(ctx, c, r, &a)
-			if err != nil {
-				return err
-			}
-		}
 		a.ID = newGoalID("attempt_")
 		if err := c.QueryRowContext(ctx, `UPDATE goal_episodes SET attempts=attempts+1 WHERE goal_id=? AND episode_id=? AND state='active' RETURNING session_id,attempts`, id, a.EpisodeID).Scan(&a.SessionID, &a.Ordinal); err != nil {
 			return err
@@ -122,7 +143,7 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 			return err
 		}
 		if metered {
-			if err := updateOne(ctx, c, `INSERT INTO routine_usage(attempt_id,grant_id,episode_id,window_ms) VALUES(?,?,?,?)`, []any{a.ID, r.GrantID, a.EpisodeID, window}); err != nil {
+			if err := updateOne(ctx, c, `INSERT INTO routine_usage(attempt_id,grant_id,episode_id,window_ms) VALUES(?,?,?,?)`, []any{a.ID, r.GrantID, a.EpisodeID, budget.Window}); err != nil {
 				return err
 			}
 		}

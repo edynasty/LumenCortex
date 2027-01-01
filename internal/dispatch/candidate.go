@@ -217,7 +217,7 @@ func (c *Candidate) Valid(final string) bool {
 			if c.Mode != "checks" {
 				return false
 			}
-		case "list_dir", "read_file", "search_text", "find_files", "write_file", "replace_in_file", "edit_lines":
+		case "list_dir", "read_file", "search_text", "find_files", "write_file", "replace_in_file", "edit_lines", "report_contract_drift":
 		default:
 			return false
 		}
@@ -318,6 +318,22 @@ func (c *Candidate) MatchesGoal(g *Candidate) bool {
 	return true
 }
 func (p Spec) validAcceptance() bool {
+	if p.EnvelopeID != "" || p.WorkUnitID != "" || p.ContractRev != 0 {
+		if p.SpecVersion != 2 || !idPattern.MatchString(p.EnvelopeID) || !idPattern.MatchString(p.WorkUnitID) || p.ContractRev <= 0 {
+			return false
+		}
+	}
+	if p.Harness == OMP && p.SpecVersion == 2 {
+		if p.EnvelopeID == "" || p.Delivery || p.DeliveryPolicy != "" || p.BaselineAcceptance != nil || !p.Candidate.Valid(p.FinalSHA256) || p.Candidate.Mode != "final_sha256" || len(p.Candidate.Tools) != 0 || p.Limits.VerifyMS != 0 {
+			return false
+		}
+		for _, path := range p.Paths {
+			if !validPath(path) || p.Candidate.Protected(path) {
+				return false
+			}
+		}
+		return true
+	}
 	if p.SpecVersion == 0 {
 		return !p.Delivery && p.Candidate == nil && p.BaselineAcceptance == nil && p.Limits.VerifyMS == 0 && digestPattern.MatchString(p.FinalSHA256)
 	}
@@ -354,7 +370,7 @@ func (p Spec) AcceptanceMode() string {
 }
 func (p Spec) Accepts(e Evidence) bool {
 	c := p.Candidate
-	if c == nil || !e.Verified || e.VerifyMSUsed < 0 || e.VerifyMSUsed > p.Limits.VerifyMS {
+	if c == nil || e.Drift != nil || !e.Verified || e.VerifyMSUsed < 0 || e.VerifyMSUsed > p.Limits.VerifyMS {
 		return false
 	}
 	switch c.Mode {

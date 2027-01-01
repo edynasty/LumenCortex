@@ -553,6 +553,20 @@
       "retireSlice": "V040-W0B (done)"
     },
     {
+      "binding": "DispatchHolds",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesDispatchHolds"
+      ],
+      "reason": "Read the attached Target ledger by a bounded body-free cursor independently of the Home.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.23",
+      "retireSlice": "Single-slot delegation (done)"
+    },
+    {
       "binding": "DrainDaemon",
       "classification": "MIGRATED_HOST",
       "domain": "",
@@ -1165,6 +1179,10 @@
         "(*hostclient.Client).CommandReceipt",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DelegationAuthorize",
+        "(*hostclient.Client).DelegationList",
+        "(*hostclient.Client).DelegationPrepare",
+        "(*hostclient.Client).DelegationRevoke",
         "(*hostclient.Client).DispatchAnswerPermission",
         "(*hostclient.Client).DispatchAuthorize",
         "(*hostclient.Client).DispatchCancel",
@@ -1189,7 +1207,9 @@
         "(*hostclient.Client).GoalAttempts",
         "(*hostclient.Client).GoalAuthorize",
         "(*hostclient.Client).GoalBudgetGet",
+        "(*hostclient.Client).GoalBudgetGetV2",
         "(*hostclient.Client).GoalBudgetUpdate",
+        "(*hostclient.Client).GoalBudgetUpdateV2",
         "(*hostclient.Client).GoalCancel",
         "(*hostclient.Client).GoalCreate",
         "(*hostclient.Client).GoalCreateDelivery",
@@ -1199,6 +1219,7 @@
         "(*hostclient.Client).GoalEffects",
         "(*hostclient.Client).GoalEvidence",
         "(*hostclient.Client).GoalGet",
+        "(*hostclient.Client).GoalGetV2",
         "(*hostclient.Client).GoalList",
         "(*hostclient.Client).GoalPause",
         "(*hostclient.Client).GoalResume",
@@ -2131,6 +2152,10 @@
         "(*hostclient.Client).CardGet",
         "(*hostclient.Client).CardList",
         "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).DelegationAuthorize",
+        "(*hostclient.Client).DelegationList",
+        "(*hostclient.Client).DelegationPrepare",
+        "(*hostclient.Client).DelegationRevoke",
         "(*hostclient.Client).DispatchAnswerPermission",
         "(*hostclient.Client).DispatchAuthorize",
         "(*hostclient.Client).DispatchCancel",
@@ -2155,7 +2180,9 @@
         "(*hostclient.Client).GoalAttempts",
         "(*hostclient.Client).GoalAuthorize",
         "(*hostclient.Client).GoalBudgetGet",
+        "(*hostclient.Client).GoalBudgetGetV2",
         "(*hostclient.Client).GoalBudgetUpdate",
+        "(*hostclient.Client).GoalBudgetUpdateV2",
         "(*hostclient.Client).GoalCancel",
         "(*hostclient.Client).GoalCreate",
         "(*hostclient.Client).GoalCreateDelivery",
@@ -2165,6 +2192,7 @@
         "(*hostclient.Client).GoalEffects",
         "(*hostclient.Client).GoalEvidence",
         "(*hostclient.Client).GoalGet",
+        "(*hostclient.Client).GoalGetV2",
         "(*hostclient.Client).GoalList",
         "(*hostclient.Client).GoalPause",
         "(*hostclient.Client).GoalResume",
@@ -2722,6 +2750,21 @@
       "retireSlice": "DESK-W3-SubWP2"
     },
     {
+      "binding": "ResolveDispatchHold",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesResolveDispatchHold"
+      ],
+      "reason": "Settle the exact orphan hold and owner command under one Target transaction.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.23",
+      "retireSlice": "Single-slot delegation (done)"
+    },
+    {
       "binding": "ResolveThread",
       "classification": "MIGRATED_HOST",
       "domain": "task",
@@ -2750,6 +2793,21 @@
       "embeddedOnly": false,
       "targetPhase": "Host API 1.22",
       "retireSlice": "Delivery checkout (done)"
+    },
+    {
+      "binding": "RespawnDriftedHubTask",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubRespawnDriftedTask",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "Reassign the original work unit by the parent task and contract revisions.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.23",
+      "retireSlice": "Single-slot delegation (done)"
     },
     {
       "binding": "RestartEvalKernel",

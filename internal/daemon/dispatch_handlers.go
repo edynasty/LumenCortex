@@ -15,6 +15,12 @@ import (
 
 func dispatchBotID(req any) string {
 	switch p := req.(type) {
+	case *hostapi.PrepareEnvelopeRequest:
+		return p.BotID
+	case *hostapi.EnvelopeCAS:
+		return p.BotID
+	case *hostapi.EnvelopeQuery:
+		return p.BotID
 	case *hostapi.DispatchMergeRequest:
 		return p.BotID
 	case *hostapi.MergeQuery:
@@ -63,7 +69,7 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, err
 	}
 	name := method.Name
-	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 && name != hostapi.MethodDispatchCancelMerge && name != hostapi.MethodDispatchResolveMerge {
+	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDelegationRevoke && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 && name != hostapi.MethodDispatchCancelMerge && name != hostapi.MethodDispatchResolveMerge {
 		if err := m.daemon.workspaces.beginBotWork(); err != nil {
 			return nil, err
 		}
@@ -79,6 +85,16 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, session.ErrBotAuthority
 	}
 	caps := slices.Concat(required, hostapi.DispatchRequired(name))
+	external := false
+	switch q := p.(type) {
+	case *hostapi.PrepareEnvelopeRequest:
+		external = q.Spec.ExternalFallback
+	case *hostapi.EnvelopeCAS:
+		external = q.External && name == hostapi.MethodDelegationAuthorize
+	}
+	if external {
+		caps = append(caps, hostapi.CapDispatchExternal, hostapi.CapExternalHarness, hostapi.CapDaemonDetach)
+	}
 	for _, cap := range append(caps, method.Capability) {
 		if !slices.Contains(issuer.Grants, cap) {
 			return nil, session.ErrBotAuthority
@@ -90,6 +106,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	}
 	defer release()
 	s := b.engine.BotStore()
+	if strings.HasPrefix(name, "bot.delegation.") {
+		return b.handleEnvelope(ctx, c, method, p, effect, caps, release)
+	}
 	if publicationMethod(name) {
 		return b.executePublication(ctx, c, name, p, effect)
 	}

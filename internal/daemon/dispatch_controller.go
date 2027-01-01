@@ -31,7 +31,19 @@ func dispatchCapsAllowed(c *AuthenticatedClient, external bool) bool {
 	}
 	return true
 }
-func dispatchToolsFor(c *AuthenticatedClient, orders []dispatch.Order) []string {
+func dispatchToolsFor(c *AuthenticatedClient, orders []dispatch.Order, env dispatch.Envelope) []string {
+	if env.ID != "" && env.ClientID == c.ClientID && env.ExpiresMS > time.Now().UnixMilli() {
+		caps := append(executionCaps(slices.Contains(env.AllowedHarnesses, dispatch.OMP)), hostapi.CapDispatchInspect, hostapi.CapGoalInspect)
+		for _, cap := range caps {
+			if !c.Gate.Permitted(cap) {
+				return nil
+			}
+		}
+		if c.Gate.Permitted(hostapi.CapDispatchControl) {
+			caps = append(caps, hostapi.CapDispatchControl)
+		}
+		return caps
+	}
 	var granted, external bool
 	for _, o := range orders {
 		// Consumption changes available data, not the tool schema of this
@@ -93,6 +105,49 @@ func (b *managedBot) stopGoalDispatches(goalID string) {
 
 // Dispatch work pins its own resources. No worker takes the lifecycle mutex:
 // disabling a Home is allowed to wait here for every Target and finalizer.
+// A frozen balance is a durable read obligation, not a retry of the worker.
+// Claim one at a time; the store moves its retry timestamp before Target I/O.
+func (d *goalSource) reconcileFrozen(ctx context.Context, pool *WorkspaceManager) error {
+	s, b := d.engine.BotStore(), d.bot
+	j, err := s.NextFrozenDispatch(ctx)
+	if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrBotConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	issuer, ok := b.currentIssuer()
+	if !ok || issuer.ClientID != j.Order.Issuer {
+		return nil
+	}
+	client := &AuthenticatedClient{ClientID: issuer.ClientID, WorkspaceScopes: issuer.WorkspaceScopes, Gate: b.manager.daemon.clients.Gate(issuer.ClientID)}
+	ref, err := pool.acquireReference(client, j.Order.WorkspaceID, j.Order.Incarnation, j.ID)
+	if err != nil {
+		return nil
+	}
+	defer ref.release()
+	target := ref.entry.engine
+	if e, err := target.FrozenDispatchEvidence(ctx, j); err == nil {
+		if err = s.ReconcileFrozenDispatch(ctx, j, e); err != nil {
+			return err
+		}
+		if e.CleanupConfirmed {
+			return nil
+		}
+	} else if !errors.Is(err, session.ErrNotFound) {
+		return err
+	}
+	// A separate Target resolution is never a usage proof.
+	clean, err := target.FrozenDispatchClean(ctx, j)
+	if errors.Is(err, session.ErrNotFound) {
+		return nil
+	}
+	if err != nil || !clean {
+		return err
+	}
+	return s.ConfirmFrozenDispatchCleanup(ctx, j)
+}
+
 func (d *goalSource) dispatchDue(ctx context.Context) error {
 	b := d.bot
 	for id, w := range b.dispatches {
@@ -109,6 +164,13 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		return nil
 	}
 	s := d.engine.BotStore()
+	if exp, err := s.NextDelegationDue(ctx); err != nil {
+		return err
+	} else if !exp.IsZero() && !time.Now().Before(exp) {
+		if err = s.ExpireDelegation(ctx, time.Now()); err != nil {
+			return err
+		}
+	}
 	if launched, err := d.publishDue(ctx); launched || err != nil {
 		return err
 	}
@@ -117,19 +179,29 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		return err
 	}
 	pool := b.manager.daemon.workspaces
+	if err = d.reconcileFrozen(ctx, pool); err != nil {
+		return err
+	}
 	if j, err := s.NextDispatchAck(ctx); err == nil {
 		// A lost ACK may only borrow an already-open, exact Target. A
 		// receipt delivery must not cold-open or re-execute an order.
-		if j.Evidence == nil {
-			return session.ErrBotConflict
-		}
-		if j.Evidence.ResultID == "result_"+j.ID {
+		if j.Evidence != nil && j.Evidence.ResultID == "result_"+j.ID && j.Evidence.Target.SessionID == "" {
 			return s.AckDispatch(ctx, j.ID, j.Evidence.ResultID)
 		}
 		if issuer, ok := b.currentIssuer(); ok && issuer.ClientID == j.Order.Issuer {
 			client := &AuthenticatedClient{ClientID: issuer.ClientID, WorkspaceScopes: issuer.WorkspaceScopes, Gate: b.manager.daemon.clients.Gate(issuer.ClientID)}
 			if ref, err := pool.acquireReference(client, j.Order.WorkspaceID, j.Order.Incarnation, j.ID); err == nil {
 				defer ref.release()
+				if j.Evidence == nil {
+					e, err := ref.entry.engine.FrozenDispatchEvidence(ctx, j)
+					if err != nil {
+						return err
+					}
+					if err = s.ReconcileFrozenDispatch(ctx, j, e); err != nil {
+						return err
+					}
+					j.Evidence = &e
+				}
 				if err := ref.entry.supervisor.AckDispatch(ctx, j, *j.Evidence); err != nil {
 					return err
 				}
@@ -320,8 +392,7 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			if errors.Is(err, runtime.ErrCandidateSettlementPending) {
 				return err
 			}
-			absent := errors.Is(err, session.ErrNotFound) && j.Target.RunID == ""
-			return w.finish(nil, w.refusal("effect_unknown", absent))
+			return w.finish(nil, w.refusal("effect_unknown", false))
 		}
 		return w.finish(t, e)
 	}
@@ -343,7 +414,7 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return err
 		}
 		if err != nil {
-			return w.finish(nil, w.refusal("effect_unknown", errors.Is(err, session.ErrNotFound)))
+			return w.finish(nil, w.refusal("effect_unknown", false))
 		}
 	}
 	return w.finish(t, e)
@@ -410,7 +481,7 @@ func (w *dispatchWorker) refusal(reason string, clean bool) dispatch.Evidence {
 	j := w.job
 	e := dispatch.Evidence{ResultID: "result_" + j.ID, DispatchID: j.ID, OrderDigest: j.Order.Digest, Harness: j.Order.Harness,
 		Target: j.Target, State: "blocked", Reason: reason, CleanupConfirmed: clean, UsageKnown: clean, WallMS: max(0, time.Now().UnixMilli()-j.StartedMS)}
-	if j.Order.SpecVersion == 2 {
+	if j.Order.SpecVersion == 2 && clean {
 		e.WallMS = 0
 	}
 	if clean && j.State == "cancelling" {
@@ -441,7 +512,13 @@ func (w *dispatchWorker) finish(t *dispatchTarget, e dispatch.Evidence) error {
 		a, err := t.engine.DispatchAssessment(ctx, w.job.Order.Spec)
 		allowSuccess = err == nil && a.Registered && a.ConfigDigest == w.job.Order.ConfigDigest
 	}
-	if err := s.FinishDispatch(ctx, w.job.Lease, e, allowSuccess); err != nil {
+	var err error
+	if t == nil && !e.UsageKnown {
+		err = s.FinishDisconnectedDispatch(ctx, w.job.Lease, e)
+	} else {
+		err = s.FinishDispatch(ctx, w.job.Lease, e, allowSuccess)
+	}
+	if err != nil {
 		return err
 	}
 	if t != nil {

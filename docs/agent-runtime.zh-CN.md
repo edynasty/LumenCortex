@@ -60,7 +60,9 @@ $$
 
 `runtime.Engine.VerifyAndApply` 另在 `host_command_receipts` 记录分支、HEAD、索引树和磁盘证据。令 $U=\{\text{issuing},\text{partial},\text{outcome_unknown}\}$，当 `apply_state` 属于 $U$ 时，禁止通用 ACK、回收和降级。半应用现场绝不自动修复。
 
-**计划中：Slices C–E。** C–E 计划由 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 和 `ReduceGoal` 按以下规则准入和核销：
+**已实现：Slice C（0053、Host 1.23）。** `session.Store.EnvelopeCommand` 原子轮换，每个 Goal 至多一份活跃信封。`session.verifyDerivedOrderAgainstEnvelope` 核对真实签发人、授权代次、工作区实例、范围、检查与期限。无需预置订单即可在首轮派生。末单耗尽模型请求后仍可发布，但签发时人工批准与活跃信封必须恰有一种。
+
+`session.AvailableBudget` 与 `dispatchCapacity` 逐作用域检查。交棒回合只结算一次，提升预留仅排除被替换的那一行。`dispatchAccount.withEvidence`、`settleDispatchBudget` 与 `session.Store.ReconcileFrozenDispatch` 按原预留及 UTC 窗归属结算：
 
 $$
 A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
@@ -74,7 +76,11 @@ $$
 
 准入按作用域 $x$、次数或毫秒维度 $d$，从上限扣已结算、未知和活动预留，仅排除本次替换的 $B$ 自身；包含控制回合。核销式的旧值仅指该行，$u$ 表示用量已知，零启动令 $E=0,u=1$；只钳位计费时长，清理未证独立隔离。完结须当前快照通过全部 $1..62$ 项且无在途写者、待发布或未决副作用，不能累加旧提交的通过位。
 
-B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
+$L=10,S=2,U=0,R=6$ 时仅剩 2。用量已知、效果未确认时冻结该行，不冻结未用余额；用量未知时即使已清理，也保留 $Q-E$。次数超限为协议错误，非负实耗超过计费时长的部分记 `overrun_ms`。`session.ReduceGoal` 分开处理 `waiting_dispatch`、`waiting_publish` 和 `waiting_reconcile`（落库均为暂停且无到期时间）。仅当前完整验收位图可完结。`session.Store.UpdateGoalBudgetV2` 比较旧上限、修订与耗尽原因，保留签约摘要；空闲 watch 不凭空创建 Episode。
+
+Target 将执行者退出和检出清理分开；取消不证明任一事实。`session.Store.ResolveDispatchHold` 封住旧 owner 并在本地结算命令；只有已证未启动才能补签缺失的零用量取消回执。`report_contract_drift` 停止受管 Worker，不认证其输出。`runtime.RunSupervisor.RespawnDriftedTask` 沿用父级工作单元；第二个版本仍漂移须转人工。
+
+**计划中：Slices D–E。** 多槽及逐图 `PurposeVision` 回退尚未启用。规划请求数如下：
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

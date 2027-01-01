@@ -91,6 +91,9 @@ func Evaluate(j Job, e Evidence) (string, string) {
 		e.Digest == "" || e.Digest != EvidenceDigest(e) || j.Target.RunID != "" && j.Target != r {
 		return "blocked", "evidence_mismatch"
 	}
+	if d := e.Drift; d != nil && (o.SpecVersion != 2 || !idPattern.MatchString(d.WorkUnitID) || d.WorkUnitID != o.WorkUnitID || d.ContractRev != o.ContractRev || d.ContractRev < 1 || len(d.ReasonCode) > 64 || !idPattern.MatchString(d.ReasonCode) || d.ArtifactSeq < 1 || !digestPattern.MatchString(d.PathsDigest) || e.State != "blocked" || e.Reason != "contract_drift" || e.Verified || e.Certificate != nil || e.AcceptanceCertificate != nil) {
+		return "blocked", "evidence_mismatch"
+	}
 	if !e.CleanupConfirmed {
 		return "blocked", "cleanup_unconfirmed"
 	}

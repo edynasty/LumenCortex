@@ -25,6 +25,9 @@ type Limits struct {
 }
 
 type Spec struct {
+	EnvelopeID         string              `json:"envelopeId,omitempty"`
+	WorkUnitID         string              `json:"workUnitId,omitempty"`
+	ContractRev        int64               `json:"contractRev,omitempty"`
 	SpecVersion        int                 `json:"specVersion,omitempty"`
 	Candidate          *Candidate          `json:"candidate,omitempty"`
 	GoalID             string              `json:"goalId"`
@@ -49,6 +52,7 @@ type Order struct {
 }
 
 type Command struct {
+	Derivation                                                                                        Derivation
 	ContractMinor                                                                                     int
 	Action, BotID, Actor, OperationID, IntentDigest                                                   string
 	OrderID, DispatchID, BindingID, Harness, Digest, InstructionID, Instruction, Reason, ConfigDigest string
@@ -100,7 +104,16 @@ type Changes struct {
 	Baseline, Digest                    string
 }
 
+type StructuredDrift struct {
+	ContractRev int64  `json:"contractRev"`
+	WorkUnitID  string `json:"workUnitId"`
+	ReasonCode  string `json:"reasonCode"`
+	ArtifactSeq int64  `json:"artifactSeq"`
+	PathsDigest string `json:"pathsDigest"`
+}
+
 type Evidence struct {
+	Drift                                                                                      *StructuredDrift         `json:"drift,omitempty"`
 	VerifyMSUsed                                                                               int64                    `json:"verifyMsUsed,omitempty"`
 	Certificate                                                                                *VerificationCertificate `json:"certificate,omitempty"`
 	AcceptanceCertificate                                                                      *VerificationCertificate `json:"acceptanceCertificate,omitempty"`

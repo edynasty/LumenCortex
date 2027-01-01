@@ -2,9 +2,7 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/agent"
@@ -75,10 +73,18 @@ func (s *RunSupervisor) ReconcileDispatch(ctx context.Context, job dispatch.Job,
 		return dispatch.Evidence{}, session.ErrRunAdmission
 	}
 	t, err := s.engine.store.DispatchTicket(ctx, job)
+	// The negative result and tombstone fence a delayed Prepare. A missing
+	// row alone is never evidence that the original request did not arrive.
+	if errors.Is(err, session.ErrNotFound) && job.Target.RunID == "" && (job.State == "reconciling" || job.State == "cancelling" || job.State == "admitting") {
+		if err = s.CancelDispatch(ctx, job); err != nil {
+			return dispatch.Evidence{}, err
+		}
+		return s.engine.store.DispatchResult(ctx, job)
+	}
 	if err != nil {
 		return dispatch.Evidence{}, err
 	}
-	if (t.State == "running" || t.State == "cancelled") && t.Target.RunID != "" && job.Order.SpecVersion == 2 {
+	if (t.State == "running" || t.State == "cancelled") && t.Target.RunID != "" && job.Order.SpecVersion == 2 && job.Order.Harness == dispatch.Native && job.Order.AcceptanceMode() == "checks" {
 		return s.engine.recoverCandidate(ctx, t, job, guard)
 	}
 	if t.State != "settled" {
@@ -124,10 +130,7 @@ func (s *RunSupervisor) CancelDispatch(ctx context.Context, job dispatch.Job) er
 	if r.SessionID == "" {
 		// Cancel won before preparation; there cannot be an execution, a
 		// process to reap, or an unknown charge. Seal the zero-spend fact.
-		ev := dispatch.Evidence{ResultID: fmt.Sprintf("cancel_%x", sha256.Sum256([]byte(t.Home+"\x00"+t.ID))), DispatchID: t.ID, OrderDigest: t.Digest,
-			Harness: t.Harness, Target: r, State: "cancelled", Reason: "cancelled", CleanupConfirmed: true, UsageKnown: true}
-		ev.Digest = dispatch.EvidenceDigest(ev)
-		return s.engine.store.RecordDispatchResult(ctx, t, ev)
+		return s.engine.store.RecordDispatchCancellation(ctx, t)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -15,13 +15,13 @@ func insertDispatchOrder(ctx context.Context, c *sql.Conn, o *dispatch.Order, te
 	if err != nil {
 		return err
 	}
-	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,spec_version,config_digest,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.Version(), o.ConfigDigest, o.Digest)
+	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,spec_version,config_digest,digest,envelope_id,work_unit_id,contract_rev) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.Version(), o.ConfigDigest, o.Digest, nullString(o.EnvelopeID), o.WorkUnitID, o.ContractRev)
 	return err
 }
 
 func prepareDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms int64) (dispatch.Receipt, error) {
 	var empty dispatch.Receipt
-	if (cmd.Spec.SpecVersion == 2) != (cmd.ContractMinor == 21) || dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
+	if cmd.Spec.EnvelopeID != "" || (cmd.Spec.SpecVersion == 2) != (cmd.ContractMinor == 21) || dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
 		return empty, ErrInvalid
 	}
 	g, err := readGoal(ctx, c, cmd.Spec.GoalID)
@@ -92,6 +92,9 @@ func checkDispatchOrder(ctx context.Context, c *sql.Conn, o dispatch.Order, g Go
 	if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
 		return Routine{}, err
 	}
+	if err := checkEnvelopeForOrder(ctx, c, o, ms); err != nil {
+		return Routine{}, err
+	}
 	if o.SpecVersion == 2 && g.Acceptance.Delivery {
 		if err := checkCandidateOrder(ctx, c, o.Spec, g); err != nil {
 			return Routine{}, err
@@ -128,7 +131,7 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 	if err != nil {
 		return empty, err
 	}
-	if (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && cmd.Digest != o.Digest {
+	if o.EnvelopeID != "" && cmd.Action != "revoke" || (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && cmd.Digest != o.Digest {
 		return empty, ErrBotConflict
 	}
 	if cmd.Revision != o.Revision || cmd.Digest != "" && cmd.Digest != o.Digest {
@@ -146,7 +149,7 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 		}
 		o.State = "revoked"
 		if o.SpecVersion == 2 {
-			if err := reducePublication(ctx, c, o.GoalID, ms); err != nil {
+			if err := reduceAfterFact(ctx, c, o.GoalID, ms); err != nil {
 				return empty, err
 			}
 		}
@@ -210,7 +213,7 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 func materializeDispatchOrder(ctx context.Context, c *sql.Conn, goalID, episodeID string) error {
 	var template string
 	err := c.QueryRowContext(ctx, `SELECT o.order_id FROM bot_work_orders o JOIN bot_execution_grants a USING(order_id)
- JOIN routines r ON r.routine_id=o.routine_id WHERE o.goal_id=? AND r.state='enabled' AND a.state='active'
+ JOIN routines r ON r.routine_id=o.routine_id WHERE o.goal_id=? AND o.envelope_id IS NULL AND r.state='enabled' AND a.state='active'
  AND a.expires_ms>CAST(unixepoch('subsec')*1000 AS INTEGER) AND NOT EXISTS(SELECT 1 FROM bot_work_orders d WHERE d.template_id=o.order_id AND d.episode_id=?)`, goalID, episodeID).Scan(&template)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

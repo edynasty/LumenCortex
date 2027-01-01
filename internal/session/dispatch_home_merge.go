@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	approvePublication = "bot.dispatch.merge"
-	cancelPublication  = "bot.dispatch.cancelMerge"
-	resolvePublication = "bot.dispatch.resolveMerge"
+	approvePublication   = "bot.dispatch.merge"
+	cancelPublication    = "bot.dispatch.cancelMerge"
+	resolvePublication   = "bot.dispatch.resolveMerge"
+	automaticPublication = "auto_publish"
 )
 
 // The approved amount belongs to the immutable approval, not the running
@@ -21,9 +22,10 @@ const (
 const mergeSQL = `SELECT m.merge_id,m.operation_id,m.goal_id,m.episode_id,m.dispatch_id,m.binding_id,
  m.target_ref,m.source_commit,m.source_tree,m.expected_old_oid,m.candidate_oid,m.candidate_tree,
  m.state,m.reason,m.owner,coalesce(json_extract(m.verify_step,'$.evidenceDigest'),''),coalesce(json_extract(m.verify_step,'$.policy'),''),
- m.fence,m.lease_ms,m.created_ms,m.publish_deadline_ms,g.revision,json_extract(a.receipt,'$.VerifyMS'),m.verify_remaining_ms,
+ m.fence,m.lease_ms,m.created_ms,m.publish_deadline_ms,g.revision,coalesce(json_extract(a.receipt,'$.VerifyMS'),0),m.verify_remaining_ms,
+ coalesce(m.envelope_id,''),coalesce(json_extract(a.receipt,'$.EnvelopeDigest'),''),coalesce(json_extract(a.receipt,'$.EnvelopeRevision'),0),
  m.certificate,m.acceptance_certificate FROM bot_dispatch_merges m JOIN goals g ON g.goal_id=m.goal_id
- JOIN bot_dispatch_commands a ON a.operation_id=m.manual_approval_id`
+ LEFT JOIN bot_dispatch_commands a ON a.operation_id=m.operation_id`
 
 func scanMerge(row dispatchScanner) (dispatch.Merge, error) {
 	var m dispatch.Merge
@@ -31,7 +33,7 @@ func scanMerge(row dispatchScanner) (dispatch.Merge, error) {
 	err := row.Scan(&m.ID, &m.OperationID, &m.GoalID, &m.EpisodeID, &m.DispatchID, &m.BindingID,
 		&m.TargetRef, &m.SourceCommit, &m.SourceTree, &m.ExpectedOldOID, &m.CandidateOID, &m.CandidateTree,
 		&m.State, &m.Reason, &m.Owner, &m.EvidenceDigest, &m.VerificationPolicy, &m.Fence, &m.LeaseMS, &m.CreatedMS, &m.DeadlineMS,
-		&m.Revision, &m.VerifyMS, &m.RemainingMS, &guard, &business)
+		&m.Revision, &m.VerifyMS, &m.RemainingMS, &m.EnvelopeID, &m.EnvelopeDigest, &m.EnvelopeRevision, &guard, &business)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
 	}
@@ -168,13 +170,16 @@ func (s *Store) MergeCommand(ctx context.Context, cmd dispatch.MergeCommand) (di
 		ms := time.Now().UnixMilli()
 		if cmd.Action == approvePublication {
 			out, err = queuePublication(ctx, c, g, a, cmd, ms)
-			return err
+			if err != nil {
+				return err
+			}
+			return reduceAfterFact(ctx, c, g.ID, ms)
 		}
 		out, err = decidePublication(ctx, c, g, cmd, ms)
 		if err != nil {
 			return err
 		}
-		if err := reducePublication(ctx, c, g.ID, ms); err != nil {
+		if err := reduceAfterFact(ctx, c, g.ID, ms); err != nil {
 			return err
 		}
 		if err := c.QueryRowContext(ctx, `SELECT revision FROM goals WHERE goal_id=?`, g.ID).Scan(&out.Revision); err != nil {
@@ -218,9 +223,38 @@ func queuePublication(ctx context.Context, c *sql.Conn, g Goal, a BotAuthority, 
 	if err := recordMergeCommand(ctx, c, cmd, m); err != nil {
 		return empty, err
 	}
-	err = updateOne(ctx, c, `INSERT INTO bot_dispatch_merges(merge_id,operation_id,manual_approval_id,goal_id,episode_id,dispatch_id,binding_id,target_ref,source_commit,source_tree,expected_old_oid,state,created_ms,publish_deadline_ms,verify_remaining_ms)
- VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,'queued',?11,?12,?13)`, []any{m.ID, m.OperationID, m.GoalID, m.EpisodeID, m.DispatchID, m.BindingID, m.TargetRef, m.SourceCommit, m.SourceTree, m.ExpectedOldOID, ms, m.DeadlineMS, m.VerifyMS})
-	return m, err
+	return m, insertPublication(ctx, c, m)
+}
+
+func insertPublication(ctx context.Context, c *sql.Conn, m dispatch.Merge) error {
+	var manual any
+	if m.EnvelopeID == "" {
+		manual = m.OperationID
+	}
+	return updateOne(ctx, c, `INSERT INTO bot_dispatch_merges(merge_id,operation_id,manual_approval_id,envelope_id,goal_id,episode_id,dispatch_id,binding_id,target_ref,source_commit,source_tree,expected_old_oid,state,created_ms,publish_deadline_ms,verify_remaining_ms)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`, []any{m.ID, m.OperationID, manual, nullString(m.EnvelopeID), m.GoalID, m.EpisodeID, m.DispatchID, m.BindingID, m.TargetRef, m.SourceCommit, m.SourceTree, m.ExpectedOldOID, m.CreatedMS, m.DeadlineMS, m.VerifyMS})
+}
+
+// The approved amount and identity are frozen independently of the mutable
+// lease and verification balance. The receipt never includes the order body.
+func queueAutomaticPublication(ctx context.Context, c *sql.Conn, g Goal, j dispatch.Job, m dispatch.Merge, ms int64) error {
+	m.ID, m.OperationID, m.State = newGoalID("merge_"), newGoalID("publish_"), "queued"
+	m.GoalID, m.EpisodeID, m.DispatchID, m.BindingID = g.ID, g.EpisodeID, j.ID, g.BindingID
+	m.TargetRef, m.Revision, m.CreatedMS = "refs/lcx/delivery/"+g.ID, g.Revision, ms
+	m.SourceCommit, m.SourceTree = j.Evidence.Certificate.SubjectOID, j.Evidence.Certificate.TreeOID
+	m.RemainingMS = m.VerifyMS
+	if err := publicationAuthority(ctx, c, m, j, g, ms); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	body := string(raw)
+	if err = updateOne(ctx, c, `INSERT INTO bot_dispatch_commands(operation_id,actor,action,intent_digest,receipt,contract_minor) VALUES(?,?,?,?,?,23)`, []any{m.OperationID, j.Order.Issuer, automaticPublication, "sha256:" + sha256SumHex(body), body}); err != nil {
+		return err
+	}
+	return insertPublication(ctx, c, m)
 }
 
 func decidePublication(ctx context.Context, c *sql.Conn, g Goal, cmd dispatch.MergeCommand, ms int64) (dispatch.Merge, error) {
@@ -274,7 +308,7 @@ func decidePublication(ctx context.Context, c *sql.Conn, g Goal, cmd dispatch.Me
 		m.State, m.Reason, m.EvidenceDigest = cmd.Resolution, cmd.ResolutionReason, cmd.EvidenceDigest
 	}
 	err = updateOne(ctx, c, `UPDATE bot_dispatch_merges SET state=?,reason=?,fence=fence+1,owner='',lease_ms=0,settled_ms=?,
- verify_step=json_set(coalesce(verify_step,'{}'),'$.evidenceDigest',?) WHERE merge_id=? AND fence=? AND settled_ms IS NULL`, []any{m.State, m.Reason, ms, m.EvidenceDigest, m.ID, m.Fence})
+ verify_step=json_set(coalesce(verify_step,'{}'),'$.evidenceDigest',?,'$.observedOid',?) WHERE merge_id=? AND fence=? AND settled_ms IS NULL`, []any{m.State, m.Reason, ms, m.EvidenceDigest, cmd.ActualOID, m.ID, m.Fence})
 	m.Fence++
 	m.LeaseMS, m.Owner = 0, ""
 	return m, err
@@ -294,6 +328,6 @@ func (s *Store) WithdrawPublicationSource(ctx context.Context, cmd dispatch.Merg
 		if err = updateOne(ctx, c, `UPDATE bot_dispatch_waits SET decision='source_fenced' WHERE dispatch_id=? AND state='waiting'`, []any{m.DispatchID}); err != nil {
 			return err
 		}
-		return reducePublication(ctx, c, cmd.GoalID, time.Now().UnixMilli())
+		return reduceAfterFact(ctx, c, cmd.GoalID, time.Now().UnixMilli())
 	})
 }

@@ -26,6 +26,12 @@ func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
 		req = &hostapi.WorkOrderRequest{Limit: 20}
 	case hostapi.MethodDispatchHarnesses, hostapi.MethodDispatchProbe:
 		req = &hostapi.DispatchHarnessRequest{}
+	case hostapi.MethodDelegationPrepare:
+		req = &hostapi.PrepareEnvelopeRequest{}
+	case hostapi.MethodDelegationAuthorize, hostapi.MethodDelegationRevoke:
+		req = &hostapi.EnvelopeCAS{}
+	case hostapi.MethodDelegationList:
+		req = &hostapi.EnvelopeQuery{}
 	case hostapi.MethodDispatchMerge:
 		req = &hostapi.DispatchMergeRequest{}
 	case hostapi.MethodDispatchMerges:
@@ -72,6 +78,13 @@ func validDispatch(method string, raw json.RawMessage, req any) bool {
 	id := hostapi.ValidGoalID
 	page := func(cursor string, limit int) bool { return (cursor == "" || id(cursor)) && limit > 0 && limit <= 50 }
 	switch p := req.(type) {
+	case *hostapi.PrepareEnvelopeRequest:
+		s := p.Spec
+		return id(p.BotID) && id(s.GoalID) && id(s.BindingID) && p.ExpectedRevision > 0 && s.TargetRef == "refs/lcx/delivery/"+s.GoalID && s.NetworkPolicy == "disabled" && s.MaxCognitionMode == "disabled" && s.ExpiresMS > 0 && s.MaxPerOrderLimits.DeadlineMS > 0 && len(s.AllowedHarnesses) > 0 && len(s.AllowedHarnesses) <= 2 && len(s.AllowedPaths) <= 32 && len(s.Model) <= 256 && len(s.Mode) <= 256 && bot.SafeText(s.Mode) && bot.SafeText(s.Model) && !strings.ContainsAny(s.Model+s.Mode, "\n")
+	case *hostapi.EnvelopeCAS:
+		return id(p.BotID) && id(p.EnvelopeID) && hostapi.ValidP4Digest(p.ExpectedDigest) && p.ExpectedRevision > 0
+	case *hostapi.EnvelopeQuery:
+		return id(p.BotID) && id(p.GoalID) && page(p.Cursor, p.Limit)
 	case *hostapi.DispatchPageRequest:
 		return id(p.BotID) && page(p.Cursor, p.Limit) && (method == hostapi.MethodBotWorkspaceList || omitsSentinelFields(raw, "includeBlocked"))
 	case *hostapi.DispatchGetRequest:

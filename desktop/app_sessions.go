@@ -423,3 +423,17 @@ func (a *App) stopProjectsForShutdown() {
 	case <-time.After(backend.ReleaseTimeout):
 	}
 }
+
+func (a *App) DispatchHolds(generation uint64, req backend.DispatchHoldQuery) (hostapi.DispatchHoldPage, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.DispatchHolds(ctx, generation, req)
+}
+
+func (a *App) ResolveDispatchHold(generation uint64, ref hostapi.RecoveryCommandRef, req backend.DispatchHoldResolution) (hostapi.DispatchHoldReceipt, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.ResolveDispatchHold(ctx, generation, ref, req)
+}

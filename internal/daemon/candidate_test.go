@@ -321,7 +321,7 @@ func testIssuedPublicationRecovery(t *testing.T, f *dispatchFixture, j dispatch.
 }
 
 func TestDispatchCandidateNative(t *testing.T) {
-	for _, mode := range []string{"final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial"} {
+	for _, mode := range []string{"final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			delivery := strings.HasPrefix(mode, "delivery")
@@ -331,6 +331,9 @@ func TestDispatchCandidateNative(t *testing.T) {
 			if mode == "checks" || mode == "progress" || delivery {
 				provider = candidateWriter{p}
 				wantCalls = 3
+			}
+			if mode == "delivery_envelope" || mode == "delivery_drift" {
+				provider = delegationWriter{p, mode == "delivery_drift"}
 			}
 			f := candidateHome(t, provider)
 			git := func(args ...string) string {
@@ -359,7 +362,7 @@ func TestDispatchCandidateNative(t *testing.T) {
 				verify = 60000
 				red := config.Check{Kind: "test", Command: "exit 1"}
 				switch mode {
-				case "progress", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial":
+				case "progress", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift":
 					red.Command = "test -s result.txt"
 				case "unknown_baseline":
 					red.Command = `if test "$(git rev-parse HEAD)" = ` + base + `; then sleep 8; fi`
@@ -413,6 +416,9 @@ func TestDispatchCandidateNative(t *testing.T) {
 					c.Tools = []string{"run_pinned_checks", "write_file"}
 				}
 			}
+			if mode == "delivery_drift" {
+				c.Tools = []string{"report_contract_drift", "write_file"}
+			}
 			id := f.bot.id
 			create := hostapi.GoalCreateRequestV2{BotID: id, BindingID: f.start.BindingID, Mode: "continuous", Objective: "return report", FinalSHA256: final, Acceptance: c, Limits: hostapi.CampaignLimits(f.goal.Limits)}
 			if mode == "final_sha256" {
@@ -431,6 +437,9 @@ func TestDispatchCandidateNative(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if mode == "delivery_envelope" || mode == "delivery_drift" {
+				create.Limits.Requests, create.Limits.Tools = 5, 5
+			}
 			createMethod := hostapi.MethodGoalCreateV2
 			if delivery {
 				createMethod = hostapi.MethodGoalCreateDelivery
@@ -446,6 +455,10 @@ func TestDispatchCandidateNative(t *testing.T) {
 				spec.Limits.Bytes = 1024
 				spec.Limits.PatchBytes = 1024
 			}
+			if mode == "delivery_envelope" || mode == "delivery_drift" {
+				runDeliveryEnvelope(t, f, g, spec, p, git)
+				return
+			}
 			o := botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchPrepareOrderV2, hostapi.PrepareOrderRequestV2{BotID: id, Spec: spec}, "prepare_v2")
 			reread := botRPC[hostapi.WorkOrderV2](t, f.botFixture, hostapi.MethodDispatchWorkOrderV2, hostapi.OrderQueryV2{BotID: id, OrderID: o.OrderID}, "")
 			if reread.Digest != o.Digest || reread.Spec.Limits.VerifyMS != verify || reread.Spec.Objective != spec.Objective || !reflect.DeepEqual(reread.Spec.Candidate, c) {
@@ -460,7 +473,7 @@ func TestDispatchCandidateNative(t *testing.T) {
 				} else {
 					want := "green"
 					switch mode {
-					case "partial_acceptance", "progress", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial":
+					case "partial_acceptance", "progress", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift":
 						want = "not_green"
 					case "unknown_baseline":
 						want = "unknown"
@@ -663,5 +676,180 @@ func TestDispatchCandidateNative(t *testing.T) {
 				t.Fatal("changed receipt", again)
 			}
 		})
+	}
+}
+
+// The control provider sees IDs only through the three actual Sentinel tools.
+// A final model call after publication would exceed the signed request cap.
+type delegationWriter struct {
+	*goalProvider
+	drift bool
+}
+
+func (p delegationWriter) Complete(ctx context.Context, r protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	answer, err := p.goalProvider.Complete(ctx, r)
+	if err != nil {
+		return answer, err
+	}
+	var name, args string
+	switch len(p.calls()) {
+	case 1:
+		name, args = "workspace_list", `{}`
+	case 2, 3:
+		var last protocol.Message
+		for _, m := range r.Messages {
+			if m.Role == "tool" {
+				last = m
+			}
+		}
+		var v struct {
+			Envelope struct {
+				ID       string `json:"envelopeId"`
+				Revision int64  `json:"expectedRevision"`
+			} `json:"envelope"`
+			Order   string `json:"workOrderRef"`
+			Rev     int64  `json:"expectedOrderRevision"`
+			Binding string `json:"bindingId"`
+		}
+		if err := json.Unmarshal([]byte(last.Content), &v); err != nil {
+			return answer, fmt.Errorf("workspace receipt: %w", err)
+		}
+		if last.Name == "workspace_list" {
+			name = "workspace_order_derive"
+			args = fmt.Sprintf(`{"envelopeId":%q,"expectedRevision":%d,"objective":"write result","harness":"lcx","paths":["result.txt"]}`, v.Envelope.ID, v.Envelope.Revision)
+		} else {
+			name = "workspace_dispatch"
+			args = fmt.Sprintf(`{"bindingId":%q,"workOrderRef":%q,"expectedOrderRevision":%d}`, v.Binding, v.Order, v.Rev)
+		}
+	case 4:
+		name, args = "write_file", `{"path":"result.txt","content":"verified"}`
+		if p.drift {
+			name, args = "report_contract_drift", `{}`
+		}
+	default:
+		return answer, nil
+	}
+	for _, spec := range r.Tools {
+		if spec.Name == name {
+			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: name, Name: name, Arguments: json.RawMessage(args)}}}, FinishReason: "tool_calls"}, nil
+		}
+	}
+	return answer, fmt.Errorf("tool not granted: %s", name)
+}
+func runDeliveryEnvelope(t *testing.T, f *dispatchFixture, g hostapi.GoalResult, spec hostapi.WorkOrderSpecV2, p *goalProvider, git func(...string) string) {
+	t.Helper()
+	ctx := t.Context()
+	s := f.bot.engine.BotStore()
+	spec.Limits.Requests, spec.Limits.Tools = 2, 2
+	envelope := hostapi.EnvelopeSpec{GoalID: g.GoalID, BindingID: spec.BindingID, TargetRef: "refs/lcx/delivery/" + g.GoalID, AllowedPaths: spec.Paths, AllowedHarnesses: []string{"lcx"}, AllowedProfiles: []string{"default"}, Candidate: spec.Candidate, MaxPerOrderLimits: spec.Limits, MaxPublishVerifyMS: 60000, AllowAutoMerge: true, Activation: "ready_only", MaxCognitionMode: "disabled", NetworkPolicy: "disabled", ExpiresMS: spec.Limits.DeadlineMS}
+	req := hostapi.PrepareEnvelopeRequest{BotID: g.BotID, ExpectedRevision: g.Revision, Spec: envelope}
+	db := f.d.globalReceipts.db
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER lose_envelope BEFORE UPDATE ON host_command_receipts WHEN NEW.command_id='env_create' AND NEW.phase='settled' BEGIN SELECT RAISE(ABORT,'lost envelope receipt'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, he, _ := callDaemonRPC[hostapi.EnvelopeResult](t, f.cli, f.token, hostapi.MethodDelegationPrepare, req, f.meta("env_create")); he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatalf("lost handoff: %v", he)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER lose_envelope`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.recoverGlobalReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	draft := botRPC[hostapi.EnvelopeResult](t, f.botFixture, hostapi.MethodDelegationPrepare, req, "env_create")
+	list := botRPC[hostapi.EnvelopePage](t, f.botFixture, hostapi.MethodDelegationList, hostapi.EnvelopeQuery{BotID: g.BotID, GoalID: g.GoalID, Limit: 8}, "")
+	if len(list.Items) != 1 || draft.State != "draft" || list.Items[0].Receipt != draft || list.Items[0].BaselineAcceptance == nil {
+		t.Fatalf("incomplete or repeated approval: %+v", list)
+	}
+	cas := hostapi.EnvelopeCAS{BotID: g.BotID, EnvelopeID: draft.EnvelopeID, ExpectedRevision: draft.Revision, ExpectedDigest: draft.Digest}
+	grant := botRPC[hostapi.EnvelopeResult](t, f.botFixture, hostapi.MethodDelegationAuthorize, cas, "env_authorize")
+	if rows, err := s.DispatchOrders(ctx, g.GoalID); err != nil || len(rows) != 0 || grant.State != "active" {
+		t.Fatalf("preseeded order %v: %v", rows, err)
+	}
+	botRPC[hostapi.GoalResult](t, f.botFixture, hostapi.MethodGoalAuthorize, hostapi.GoalControlRequest{BotID: g.BotID, GoalID: g.GoalID, Revision: g.Revision}, "run_env")
+	if slices.Contains(spec.Candidate.Tools, "report_contract_drift") {
+		drifted := waitGoal(t, f.bot, g.GoalID, "blocked")
+		waitBotSettlement(t, f.bot)
+		if drifted.Reason != "contract_drift" || len(p.calls()) != 4 || git("rev-parse", envelope.TargetRef) != spec.Candidate.BaseOID {
+			t.Fatalf("uncertified progress or repeated work: %+v calls=%d", drifted, len(p.calls()))
+		}
+		return
+	}
+	done := waitGoal(t, f.bot, g.GoalID, "completed")
+	waitBotSettlement(t, f.bot)
+	rows, err := s.DispatchOrders(ctx, g.GoalID)
+	if err != nil || len(rows) != 1 || rows[0].EnvelopeID != grant.EnvelopeID || rows[0].WorkUnitID == "" || rows[0].Issuer != "operator" {
+		t.Fatalf("wrong inherited identity: %+v %v", rows, err)
+	}
+	published := botRPC[hostapi.MergePage](t, f.botFixture, hostapi.MethodDispatchMerges, hostapi.MergeQuery{BotID: g.BotID, GoalID: g.GoalID, Limit: 8}, "")
+	if len(published.Items) != 1 || published.Items[0].State != "applied" || published.Items[0].CandidateOID != git("rev-parse", envelope.TargetRef) || git("show", envelope.TargetRef+":result.txt") != "verified" || git("rev-parse", "HEAD") != spec.Candidate.BaseOID || len(p.calls()) != 5 || done.Budget.Requests != 5 {
+		t.Fatalf("tail publication: %+v calls=%d budget=%+v", published, len(p.calls()), done.Budget)
+	}
+}
+
+func TestDispatchHoldOrphanIPC(t *testing.T) {
+	ctx := t.Context()
+	f := candidateHome(t, &goalProvider{})
+	client, err := f.d.clients.Authenticate(f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, err := f.d.workspaces.Open(ctx, client, f.path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.bot.engine.BotStore().DispatchOrder(ctx, f.order.OrderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := f.d.workspaces.acquireReference(client, f.workspace, o.Incarnation, "orphan_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ref.release()
+	target, err := session.Open(ref.entry.engine.StateInfo().Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	now := time.Now().UnixMilli()
+	j := dispatch.Job{Lease: dispatch.Lease{Home: "deleted_home", ID: "orphan", Owner: "former", Fence: 3, UntilMS: now + 200}, State: "admitting", StartedMS: now, DeadlineMS: now + 60000,
+		Order: dispatch.Order{Spec: dispatch.Spec{GoalID: "gone", BindingID: "unbound", Harness: dispatch.Native, Activation: "ready_only", Objective: "do not return", FinalSHA256: config.Digest([]byte("final")), Limits: dispatch.Limits{Requests: 1, WallMS: 60000, DeadlineMS: now + 60000}}, ID: "unseen", WorkspaceID: f.workspace, Incarnation: o.Incarnation, GrantID: "gone", GrantRevision: 2, EpisodeID: "missing"}}
+	j.Order.Digest = dispatch.OrderDigest(j.Order)
+	old, ok, err := target.PrepareDispatchTarget(ctx, j, "orphan_session", "wt_orphan")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	q := hostapi.DispatchHoldQuery{Scope: hostapi.Scope{WorkspaceID: f.workspace}, AttachmentID: att.AttachmentID, Limit: 1}
+	read := func() hostapi.DispatchHoldPage {
+		return botRPC[hostapi.DispatchHoldPage](t, f.botFixture, hostapi.MethodWorktreesDispatchHolds, q, "")
+	}
+	page := read()
+	if len(page.Items) != 1 || page.Items[0].Home != j.Home || !page.Items[0].ExecutorUnconfirmed || !page.Items[0].EffectUnconfirmed {
+		t.Fatal(page)
+	}
+	h := page.Items[0]
+	req := hostapi.DispatchHoldResolution{Scope: q.Scope, AttachmentID: q.AttachmentID, Home: h.Home, DispatchID: h.DispatchID, Incarnation: h.Incarnation, CheckoutID: h.CheckoutID, ExpectedFence: h.Fence, Digest: h.Digest, ProcessTreeStopped: true, CheckoutClean: true, ExternalSessionClosed: true}
+	if delay := time.Until(time.UnixMilli(h.UntilMS)); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	for range 2 {
+		r := botRPC[hostapi.DispatchHoldReceipt](t, f.botFixture, hostapi.MethodWorktreesResolveDispatchHold, req, "resolve_orphan")
+		if r.Fence != h.Fence+1 || r.ProofDigest != h.Digest || r.State != "resolved" {
+			t.Fatalf("bad command or replay: %+v", r)
+		}
+	}
+	if len(read().Items) != 0 || target.DispatchEffect(ctx, old, "session", "planned") == nil {
+		t.Fatal("hold or delayed start survived adjudication")
+	}
+	ev, err := target.DispatchResult(ctx, j)
+	if err != nil || !ev.UsageKnown || !ev.CleanupConfirmed || ev.State != "cancelled" || ev.Tools != 0 || ev.Requests != 0 {
+		t.Fatal(ev, err)
 	}
 }

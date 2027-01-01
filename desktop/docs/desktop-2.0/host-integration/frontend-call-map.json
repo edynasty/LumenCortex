@@ -292,6 +292,13 @@
       ]
     },
     {
+      "method": "DispatchHolds",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
       "method": "DrainDaemon",
       "domain": "workspace",
       "target": "host",
@@ -1458,6 +1465,13 @@
       ]
     },
     {
+      "method": "ResolveDispatchHold",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
       "method": "ResolveThread",
       "domain": "task",
       "target": "host",
@@ -1471,6 +1485,13 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": 2,
+      "callers": []
+    },
+    {
+      "method": "RespawnDriftedHubTask",
+      "domain": "task",
+      "target": "host",
+      "coreTypes": 6,
       "callers": []
     },
     {

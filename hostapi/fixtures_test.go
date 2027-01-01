@@ -166,6 +166,8 @@ func TestV1WireFixturesStillDecode(t *testing.T) {
 		var err error
 		if v15DTOs[name] {
 			want = []byte(v15WireSamples[name])
+		} else if v123DTOs[name] {
+			want = []byte(v123WireSamples[name])
 		} else if v122DTOs[name] {
 			want = []byte(v122WireSamples[name])
 		} else if v121DTOs[name] {

@@ -16,17 +16,52 @@ import (
 // not require live business authority: cancellation, revocation and a late
 // result all still owe the original campaign an accounting and cleanup fact.
 func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch.Evidence, allowSuccess bool) error {
-	if !idRE.MatchString(e.ResultID) || e.DispatchID != l.ID || e.Digest == "" || e.Digest != dispatch.EvidenceDigest(e) || e.Reason != "" && checkReason(e.Reason) != nil || e.StopReason != "" && !idRE.MatchString(e.StopReason) {
-		return ErrBotConflict
+	return s.finishDispatch(ctx, l, e, allowSuccess, false)
+}
+
+// FinishDisconnectedDispatch is exclusively for Home observations, never
+// Target results. Provenance is explicit, not guessed from an ID prefix.
+func (s *Store) FinishDisconnectedDispatch(ctx context.Context, l dispatch.Lease, e dispatch.Evidence) error {
+	return s.finishDispatch(ctx, l, e, false, true)
+}
+
+func validateDispatchEvidence(j dispatch.Job, e dispatch.Evidence) ([]byte, error) {
+	if !idRE.MatchString(e.ResultID) || e.DispatchID != j.ID || e.OrderDigest != j.Order.Digest || e.Harness != j.Order.Harness || e.Digest == "" || e.Digest != dispatch.EvidenceDigest(e) || e.Reason != "" && checkReason(e.Reason) != nil || e.StopReason != "" && !idRE.MatchString(e.StopReason) {
+		return nil, ErrBotConflict
 	}
-	return s.writeTx(ctx, func(c *sql.Conn) error {
+	if j.Target.RunID != "" && j.Target != e.Target || e.Target.WorkspaceID != "" && e.Target.WorkspaceID != j.Order.WorkspaceID || e.Target.Incarnation != "" && e.Target.Incarnation != j.Order.Incarnation {
+		return nil, ErrBotConflict
+	}
+	r := e.Target
+	if r.RunID != "" && (r.WorkspaceID == "" || r.Incarnation == "" || r.SessionID == "" || r.CheckoutID == "" || r.Epoch <= 0) || r.RunID == "" && r.Epoch != 0 || (r.SessionID == "") != (r.CheckoutID == "") {
+		return nil, ErrBotConflict
+	}
+	switch e.State {
+	case "succeeded", "failed", "blocked", "cancelled":
+	default:
+		return nil, ErrInvalid
+	}
+	raw, err := json.Marshal(e)
+	if err != nil || j.Order.SpecVersion == 2 && len(raw) >= 4096 || len(raw) > 16384 {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+
+func (s *Store) finishDispatch(ctx context.Context, l dispatch.Lease, e dispatch.Evidence, allowSuccess, disconnected bool) error {
+	var mismatch bool
+	err := s.writeTx(ctx, func(c *sql.Conn) error {
 		ms := time.Now().UnixMilli()
 		j, err := readDispatch(ctx, c, l.ID)
 		if err != nil {
 			return err
 		}
-		if j.Home != l.Home || j.Home != s.DBIncarnation() || e.OrderDigest != j.Order.Digest || e.Harness != j.Order.Harness {
+		if j.Home != l.Home || j.Home != s.DBIncarnation() {
 			return ErrBotConflict
+		}
+		body, err := validateDispatchEvidence(j, e)
+		if err != nil {
+			return err
 		}
 		if j.Evidence != nil {
 			if j.Evidence.ResultID == e.ResultID && j.Evidence.Digest == e.Digest {
@@ -37,13 +72,24 @@ func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch
 		if l.Owner == "" || l.Owner != j.Owner || l.Fence != j.Fence || ms >= j.UntilMS {
 			return ErrBotConflict
 		}
-		if j.Target.RunID != "" && j.Target != e.Target || e.Target.WorkspaceID != "" && e.Target.WorkspaceID != j.Order.WorkspaceID || e.Target.Incarnation != "" && e.Target.Incarnation != j.Order.Incarnation {
-			return ErrBotConflict
+		old, err := readDispatchAccount(ctx, c, j)
+		if err != nil && !errors.Is(err, ErrBotConflict) {
+			return err
 		}
-		if j.Order.SpecVersion == 2 {
-			if raw, err := json.Marshal(e); err != nil || len(raw) >= 4096 {
-				return ErrInvalid
+		if err != nil || old.state != "held" {
+			if err := blockDispatchAccount(ctx, c, j, ms); err != nil {
+				return err
 			}
+			mismatch = true
+			if err := updateOne(ctx, c, `UPDATE bot_dispatches SET state='cancelling',reason='reservation_mismatch',owner='',lease_ms=? WHERE dispatch_id=? AND fence=? AND owner=?`, []any{ms + dispatchLeaseMS, j.ID, l.Fence, l.Owner}); err != nil {
+				return err
+			}
+			return reduceAfterFact(ctx, c, j.Order.GoalID, ms)
+		}
+		old.restoreLimits(&j.Order.Limits)
+		next, err := old.withEvidence(e, disconnected)
+		if err != nil {
+			return err
 		}
 		state, reason := dispatch.Evaluate(j, e)
 		if j.State == "cancelling" && e.CleanupConfirmed {
@@ -57,16 +103,19 @@ func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch
 		if state == "succeeded" && (j.StartedMS <= 0 || e.WallMS > j.DeadlineMS-j.StartedMS) {
 			state, reason = "blocked", "budget_deadline"
 		}
-		frozen, err := settleDispatchBudget(ctx, c, j, e)
-		if err != nil {
+		if state == "succeeded" && j.Order.EnvelopeID != "" {
+			if err := checkEnvelopeForOrder(ctx, c, j.Order, ms); err != nil {
+				if !publicationDenied(err) {
+					return err
+				}
+				state, reason = "blocked", "authority_revoked"
+			}
+		}
+		if err := settleDispatchBudget(ctx, c, j, old, next); err != nil {
 			return err
 		}
-		if frozen {
-			state, reason = "blocked", "budget_unknown"
-		}
-		body, err := json.Marshal(e)
-		if err != nil {
-			return err
+		if next.state == "frozen" {
+			state, reason = "blocked", next.reason()
 		}
 		// An authenticated final result may repair a lost DispatchStarted ACK;
 		// it must never overwrite an existing Run identity with a different one.
@@ -78,8 +127,12 @@ func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch
 			}
 			target = string(raw)
 		}
-		if err := updateOne(ctx, c, `UPDATE bot_dispatches SET state=?,reason=?,control_revision=control_revision+1,owner='',lease_ms=0,target=coalesce(target,?),result_id=?,evidence=?
- WHERE dispatch_id=? AND fence=? AND owner=? AND result_id IS NULL`, []any{state, reason, target, e.ResultID, string(body), j.ID, l.Fence, l.Owner}); err != nil {
+		var retry int64
+		if next.state == "frozen" {
+			retry = ms
+		}
+		if err := updateOne(ctx, c, `UPDATE bot_dispatches SET state=?,reason=?,control_revision=control_revision+1,owner='',lease_ms=?,target=coalesce(target,?),result_id=?,evidence=?
+ WHERE dispatch_id=? AND fence=? AND owner=? AND result_id IS NULL`, []any{state, reason, retry, target, e.ResultID, string(body), j.ID, l.Fence, l.Owner}); err != nil {
 			return err
 		}
 		if _, err := c.ExecContext(ctx, `INSERT INTO bot_dispatch_outbox(dispatch_id,kind,ref,retry_ms) VALUES(?,'ack',?,?)`, j.ID, e.ResultID, ms); err != nil {
@@ -87,6 +140,10 @@ func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch
 		}
 		return decideDispatchResult(ctx, c, j, e, state, reason, ms)
 	})
+	if err == nil && mismatch {
+		return ErrBotConflict
+	}
+	return err
 }
 
 func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e dispatch.Evidence, outcome, reason string, ms int64) error {
@@ -94,14 +151,14 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 	if err != nil {
 		return err
 	}
+	if g.AcceptanceVersion == 2 {
+		return reduceAfterFact(ctx, c, g.ID, ms)
+	}
 	var generation, policy int64
 	var draft bool
 	err = c.QueryRowContext(ctx, `SELECT generation,policy_revision,direct_draft FROM bot_dispatch_waits WHERE dispatch_id=? AND state='waiting'`, j.ID).Scan(&generation, &policy, &draft)
 	if err != nil {
 		return err
-	}
-	if g.AcceptanceVersion == 2 && g.Acceptance.Delivery && g.EpisodeID == j.Order.EpisodeID && g.State == "waiting_dispatch" && g.Revision == generation && g.PolicyRevision == policy {
-		return reducePublication(ctx, c, g.ID, ms)
 	}
 	decision := "closed"
 	state := "blocked"
@@ -115,9 +172,11 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 		switch {
 		case auth != nil:
 			reason = "dispatch_revoked"
+		case reason == "usage_overflow" || reason == "effect_unconfirmed":
+			// A V1 draft must not return to admission with an unresolved hold.
 		case exhausted == "budget_unknown" || reason == "budget_unknown":
 			reason = "budget_unknown"
-		case draft && g.AcceptanceVersion == 1:
+		case draft:
 			state, reason = "draft", "dispatch_"+outcome
 		case outcome != "succeeded":
 			if reason == "" {
@@ -138,8 +197,6 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 					state, reason = "budget_exhausted", exhausted
 				}
 			}
-		case draft && g.AcceptanceVersion == 2:
-			state, reason = "draft", "acceptance_pending"
 		case exhausted != "":
 			state, reason = "budget_exhausted", exhausted
 		default:
@@ -188,8 +245,8 @@ func (s *Store) NextDispatchAck(ctx context.Context) (dispatch.Job, error) {
 	var j dispatch.Job
 	err := s.writeTx(ctx, func(c *sql.Conn) error {
 		ms := time.Now().UnixMilli()
-		var id string
-		err := c.QueryRowContext(ctx, `UPDATE bot_dispatch_outbox SET retry_ms=? WHERE seq=(SELECT seq FROM bot_dispatch_outbox WHERE kind='ack' AND retry_ms<=? ORDER BY retry_ms,seq LIMIT 1) RETURNING dispatch_id`, ms+dispatchLeaseMS, ms).Scan(&id)
+		var id, ref string
+		err := c.QueryRowContext(ctx, `UPDATE bot_dispatch_outbox SET retry_ms=? WHERE seq=(SELECT seq FROM bot_dispatch_outbox WHERE kind='ack' AND retry_ms<=? ORDER BY retry_ms,seq LIMIT 1) RETURNING dispatch_id,ref`, ms+dispatchLeaseMS, ms).Scan(&id, &ref)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -197,6 +254,11 @@ func (s *Store) NextDispatchAck(ctx context.Context) (dispatch.Job, error) {
 			return err
 		}
 		j, err = readDispatch(ctx, c, id)
+		if err == nil && j.Evidence != nil && j.Evidence.ResultID != ref {
+			// Only the Target retains the authoritative body. A nil projection
+			// directs the worker to re-read that immutable result before ACK.
+			j.Evidence = nil
+		}
 		return err
 	})
 	return j, err
@@ -204,7 +266,7 @@ func (s *Store) NextDispatchAck(ctx context.Context) (dispatch.Job, error) {
 func (s *Store) AckDispatch(ctx context.Context, id, resultID string) error {
 	return s.writeTx(ctx, func(c *sql.Conn) error {
 		var matches bool
-		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatches WHERE dispatch_id=? AND result_id=?)`, id, resultID).Scan(&matches); err != nil {
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatches d LEFT JOIN bot_dispatch_reservations r USING(dispatch_id) WHERE d.dispatch_id=?1 AND (d.result_id=?2 OR r.reconciled_from_result_id=?2))`, id, resultID).Scan(&matches); err != nil {
 			return err
 		}
 		if !matches {
@@ -228,7 +290,7 @@ func appendDispatchNotices(ctx context.Context, c *sql.Conn, rows []protocol.Mes
 	}
 	var id, result, state, harness, publication, oid string
 	var requests, tools, wall int64
-	err = c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.result_id,d.state,b.requests,b.tools,b.active_ms,json_extract(d.evidence,'$.Harness'),
+	err = c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.result_id,d.state,b.requests,b.tools,b.active_ms+b.ext_wall_ms,json_extract(d.evidence,'$.Harness'),
  coalesce(m.state,''),CASE WHEN m.state='applied' THEN m.candidate_oid ELSE '' END
  FROM bot_dispatch_waits w JOIN bot_dispatches d USING(dispatch_id) JOIN bot_dispatch_reservations b USING(dispatch_id)
  LEFT JOIN bot_dispatch_merges m ON m.rowid=(SELECT rowid FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id ORDER BY rowid DESC LIMIT 1)

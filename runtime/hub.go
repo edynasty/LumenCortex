@@ -147,6 +147,11 @@ func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.Stat
 			if err != nil {
 				return nil, err
 			}
+			if contractOf(relation).drifted() {
+				view.State = "blocked_contract_drift"
+				out = append(out, view)
+				continue
+			}
 			switch child.Status {
 			case "created":
 				view.State = "assigned"
@@ -209,7 +214,7 @@ func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.Stat
 	var blocked []string
 	for i, view := range out {
 		switch view.State {
-		case "failed", "cancelled", "blocked":
+		case "failed", "cancelled", "blocked", "blocked_contract_drift":
 			blocked = append(blocked, view.ID)
 		case "pending":
 			waits := unmet(view.ID)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
 
 // hubEventName is the Wails event the Hub stream is forwarded on. It is separate from runtime:event
@@ -230,4 +231,11 @@ func (a *App) GetWorkerMessages(root string, after string) (backend.WorkerMessag
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.WorkerMessages(ctx, root, after)
+}
+
+func (a *App) RespawnDriftedHubTask(generation uint64, ref hostapi.RecoveryCommandRef, req backend.HubRespawnDriftedRequest) (backend.HubCommandOutcome, error) {
+	ctx, cancel := a.hubContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.RespawnDriftedHubTask(ctx, generation, ref, req)
 }

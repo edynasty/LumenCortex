@@ -6,7 +6,9 @@
 
 0051 和 Host 1.21 支持单槽人工批准的原生工单。检查要求可用的 OS 沙箱与固定依赖。macOS 的 Seatbelt 默认拒绝访问。Linux 要求可用的 `bwrap`、用户命名空间，且挂载 `/tmp` 的 tmpfs 后私有检出与临时目录仍须可见；合并前须在 Linux CI 验证。不允许无沙箱降级。已验证候选是本地 Git 引用，不是交付或主检出更新。
 
-0052 和 Host 1.22 增加对非检出引用的人工发布。三路合成要求 Git ≥ 2.38 且支持 `merge-tree --write-tree`，拒绝外部驱动。主检出脏不阻塞发布；应用另需明确确认、检出干净且无 ignored 重名。`refs/lcx/*` 仅限本地使用，不是保密边界：Core 只推送指定分支，外部 `git push --mirror` 仍可外传。默认保留引用。`runtime.Engine.CollectDeliveryRefs` 要求显式保留期、Goal 已完成、已记录应用且无未决义务，不执行 Git GC，也不擦除历史。Slices C–E 仍为计划。
+0052 和 Host 1.22 增加对非检出引用的人工发布。三路合成要求 Git ≥ 2.38 且支持 `merge-tree --write-tree`，拒绝外部驱动。主检出脏不阻塞发布；应用另需明确确认、检出干净且无 ignored 重名。`refs/lcx/*` 仅限本地使用，不是保密边界：Core 只推送指定分支，外部 `git push --mirror` 仍可外传。默认保留引用。`runtime.Engine.CollectDeliveryRefs` 要求显式保留期、Goal 已完成、已记录应用且无未决义务，不执行 Git GC，也不擦除历史。
+
+0053 / Host 1.23 支持单槽委托。OMP 须独占工作区准入。崩溃后即使原 Home 消失，仍可在 Target 检查隔离；取消票据不证明执行者已退出。已停的原生 Worker 可只隔离本检出；OMP 效果未决仍排斥新工作。清理不证明用量。存在未决隔离或会丢失的新账本、命令、授权数据时拒绝降级。Slices D–E 仍为计划。
 
 ## 判断口径
 
@@ -17,7 +19,6 @@
 - **证据不足**：代码可能存在，但没有足够运行证据。
 
 ## 主要限制
-
 1. **Shell 回滚**：任意 Shell 命令造成的外部副作用不能保证整次 Run 回滚。
 2. **Worktree 隔离**：可以使用，但不是每次 Agent Run 都强制启用。
 3. **浏览器和视觉**：依赖外部集成，不是内置浏览器 Runtime。

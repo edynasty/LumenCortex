@@ -60,6 +60,12 @@ func museDecode[T any](raw json.RawMessage) (T, error) {
 		fields = []string{"expectedRevision"}
 	case hostapi.MergeDecision:
 		fields = []string{"expectedRevision", "expectedFence"}
+	case hostapi.PrepareEnvelopeRequest:
+		fields = []string{"expectedRevision", "spec"}
+	case hostapi.EnvelopeCAS:
+		fields = []string{"expectedRevision", "expectedDigest", "external"}
+	case hostapi.GoalBudgetUpdateRequestV2:
+		fields = []string{"expectedRevision", "expectedDigest", "before", "after"}
 	case hostapi.MergeResolution:
 		fields = []string{"expectedFence"}
 	}
@@ -103,6 +109,14 @@ func museWrite[P, R any](method string, call func(*hostclient.Client, context.Co
 }
 
 var museOperations = map[string]museOperation{
+	"GoalBudgetUpdateV2":  museWrite(hostapi.MethodGoalBudgetUpdateV2, (*hostclient.Client).GoalBudgetUpdateV2),
+	"DelegationPrepare":   museWrite(hostapi.MethodDelegationPrepare, (*hostclient.Client).DelegationPrepare),
+	"DelegationAuthorize": museWrite(hostapi.MethodDelegationAuthorize, (*hostclient.Client).DelegationAuthorize),
+	"DelegationRevoke":    museWrite(hostapi.MethodDelegationRevoke, (*hostclient.Client).DelegationRevoke),
+	"DelegationList":      museRead(hostapi.MethodDelegationList, (*hostclient.Client).DelegationList),
+	"GoalGetV2":           museRead(hostapi.MethodGoalGetV2, (*hostclient.Client).GoalGetV2),
+	"GoalBudgetGetV2":     museRead(hostapi.MethodGoalBudgetGetV2, (*hostclient.Client).GoalBudgetGetV2),
+
 	"BotSoulGet":                 museRead(hostapi.MethodBotSoulGet, (*hostclient.Client).BotSoulGet),
 	"BotSoulUpdate":              museWrite(hostapi.MethodBotSoulUpdate, (*hostclient.Client).BotSoulUpdate),
 	"BotSkillList":               museRead(hostapi.MethodBotSkillList, (*hostclient.Client).BotSkillList),
@@ -251,7 +265,7 @@ func museMissing(c *hostclient.Client, op museOperation) []string {
 		caps = append(caps, hostapi.CapBotMemoryRead)
 	case hostapi.MethodGoalCreate:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead)
-	case hostapi.MethodGoalCreateDelivery:
+	case hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2:
 		caps = append(caps, hostapi.CapGoalAuthorize)
 	case hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead, hostapi.CapGoalManage, hostapi.CapGoalAuthorize)

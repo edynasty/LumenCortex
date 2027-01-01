@@ -94,3 +94,35 @@ func TestDeliveryNegotiation(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegationContract(t *testing.T) {
+	q := []string{CapBotInspect, CapBotBindingManage, CapDispatchInspect}
+	detail := slices.Concat(q, []string{CapBotInteract, CapBotMemoryRead, CapGoalInspect})
+	exec := slices.Concat(detail, []string{CapDispatchExecute, CapBotManage, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent})
+	hold := []string{CapWorkspace, CapDaemonDetach, CapExecutionRead, CapWorktreesManage}
+	for method, want := range map[string][]string{
+		"goal.budget.updateV2": {CapGoalManage, CapGoalAuthorize}, "bot.delegation.prepare": exec, "bot.delegation.authorize": exec, "bot.delegation.list": detail,
+		"bot.delegation.revoke":   slices.Concat(q, []string{CapBotManage, CapGoalAuthorize, CapDispatchControl}),
+		"worktrees.dispatchHolds": hold, "worktrees.resolveDispatchHold": slices.Concat(hold, []string{CapReceiptsDurable, CapDispatchResolve}),
+		"hub.respawnDriftedTask": {CapWorkspace, CapDaemonDetach, CapExecutionRead, CapReceiptsDurable, CapExecutionIntent, CapHubControl, CapWP8HubView, CapSessionsRead, CapSessionsWrite, CapExecutionStart},
+	} {
+		m, ok := LookupMethod(method)
+		if !ok || MethodAvailableAt(m, 22) || !MethodAvailableAt(m, 23) {
+			t.Errorf("%s missing at 1.23 or available at 1.22", method)
+			continue
+		}
+		got := V17RequiredCapabilities(method, method == "hub.respawnDriftedTask", "")
+		if IsDispatchMethod(method) {
+			got = append(DispatchRequired(method), m.Capability)
+		} else if IsGoalMethod(method) {
+			if m.Capability != CapGoalManage || method != "goal.budget.updateV2" {
+				t.Fatal(method)
+			}
+			continue
+		}
+		slices.Sort(got)
+		if !slices.Equal(slices.Compact(got), slices.Sorted(slices.Values(want))) {
+			t.Errorf("%s permissions %v, want %v", method, got, want)
+		}
+	}
+}

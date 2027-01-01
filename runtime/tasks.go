@@ -199,6 +199,9 @@ func (s *RunSupervisor) StartProposedTask(ctx context.Context, parentID, taskID 
 	// The proposal's agent and recorded bounds apply. A proposal without a recorded deadline policy is refused, not
 	// started with defaults.
 	agentID := cmp.Or(task.Agent, config.AgentWorker)
+	if task.WorkUnitID != "" {
+		ctx = context.WithValue(ctx, contractKey{}, taskContract{TaskID: task.ID, Unit: task.WorkUnitID, Revision: 1})
+	}
 	started, err = s.materializeProposedTask(ctx, parentID, child, agentID, task)
 	if err != nil {
 		return ExecutionTask{}, err
@@ -426,7 +429,11 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	}
 	defer func() { err = errors.Join(err, releaseBootstrap()) }()
 	planned.Kind, planned.Provisioning = runtimeWorktreeProvisioning, true
-	relationMeta, _ := json.Marshal(map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true})
+	meta := map[string]any{"taskId": taskID, "base": base, "agent": agentID, "announceOnFirstRun": true}
+	if c, ok := ctx.Value(contractKey{}).(taskContract); ok && taskID != "" && c.TaskID == taskID {
+		meta["workUnitId"], meta["contractRev"] = c.Unit, c.Revision
+	}
+	relationMeta, _ := json.Marshal(meta)
 	edge.Metadata = relationMeta
 	binding := planned
 	binding.Kind, binding.Owner = RuntimeWorktree, id
@@ -835,6 +842,10 @@ func taskIDOf(parent taskstate.State, relation session.Relation, childID string)
 // cannot be read are reported in the result instead.
 func (e *Engine) taskResult(ctx context.Context, parent taskstate.State, relation session.Relation, child session.Session) (TaskResult, error) {
 	out := TaskResult{TaskID: taskIDOf(parent, relation, child.ID), SessionID: child.ID, Agent: child.AgentID, Objective: truncateBytes(child.Goal, 512), Status: child.Status, Checks: []TaskResultCheck{}}
+	if contractOf(relation).drifted() {
+		out.Status, out.ErrorKind = "blocked_contract_drift", "contract_drift"
+		return out, nil
+	}
 	if len(child.Error) > 0 {
 		var cause struct{ Kind, Message string }
 		_ = json.Unmarshal(child.Error, &cause)

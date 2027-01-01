@@ -14,9 +14,9 @@ import (
 // A template itself is never executable. A spent order keeps its identity
 // even after its grant is revoked or its private content is erased.
 const orderColumns = `o.order_id,o.revision,o.bot_id,o.authority_revision,o.issuer,o.workspace_id,o.incarnation,o.scope_generation,
- coalesce(o.episode_id,''),coalesce(o.routine_id,''),o.config_digest,o.digest,o.spec_version,o.spec,coalesce(a.grant_id,''),coalesce(a.revision,0),
+ coalesce(o.episode_id,''),coalesce(o.routine_id,''),o.config_digest,o.digest,o.spec_version,o.spec,coalesce(o.envelope_id,''),o.work_unit_id,o.contract_rev,coalesce(a.grant_id,''),coalesce(a.revision,0),
  CASE WHEN a.state='revoked' OR a.expires_ms<=CAST(unixepoch('subsec')*1000 AS INTEGER) THEN 'revoked'
- WHEN a.grant_id IS NULL THEN 'prepared' WHEN o.routine_id IS NOT NULL AND o.template_id IS NULL THEN 'template'
+ WHEN a.grant_id IS NULL THEN 'prepared' WHEN o.routine_id IS NOT NULL AND o.template_id IS NULL AND o.envelope_id IS NULL THEN 'template'
  WHEN d.dispatch_id IS NOT NULL THEN 'consumed' ELSE 'authorized' END`
 const orderFrom = ` FROM bot_work_orders o LEFT JOIN bot_execution_grants a ON a.order_id=coalesce(o.template_id,o.order_id)
  LEFT JOIN bot_dispatches d ON d.order_id=o.order_id `
@@ -26,7 +26,9 @@ type dispatchScanner interface{ Scan(...any) error }
 func scanOrder(row dispatchScanner, o *dispatch.Order, extra ...any) error {
 	var body string
 	var version int
-	cols := []any{&o.ID, &o.Revision, &o.BotID, &o.AuthorityRevision, &o.Issuer, &o.WorkspaceID, &o.Incarnation, &o.ScopeGeneration, &o.EpisodeID, &o.RoutineID, &o.ConfigDigest, &o.Digest, &version, &body, &o.GrantID, &o.GrantRevision, &o.State}
+	var envelope, unit string
+	var revision int64
+	cols := []any{&o.ID, &o.Revision, &o.BotID, &o.AuthorityRevision, &o.Issuer, &o.WorkspaceID, &o.Incarnation, &o.ScopeGeneration, &o.EpisodeID, &o.RoutineID, &o.ConfigDigest, &o.Digest, &version, &body, &envelope, &unit, &revision, &o.GrantID, &o.GrantRevision, &o.State}
 	err := row.Scan(append(cols, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -39,7 +41,10 @@ func scanOrder(row dispatchScanner, o *dispatch.Order, extra ...any) error {
 	}
 	if version == 2 && o.Objective == "" {
 		o.SpecVersion = 2
-	} // erased, cleanup only
+		o.EnvelopeID, o.WorkUnitID, o.ContractRev = envelope, unit, revision
+	} else if o.EnvelopeID != envelope || o.WorkUnitID != unit || o.ContractRev != revision {
+		return ErrBotConflict
+	}
 	if version != o.Version() || version == 1 && o.SpecVersion != 0 {
 		return ErrInvalid
 	}
@@ -87,7 +92,7 @@ func (s *Store) DispatchOrders(ctx context.Context, goalID string) ([]dispatch.O
 	// Global inspection includes templates and history. A Goal sees only its
 	// current occurrence, not the grants of previous or future occurrences.
 	rows, err := s.db.QueryContext(ctx, `SELECT `+orderColumns+orderFrom+`JOIN goals g ON g.goal_id=o.goal_id
- WHERE ?1='' OR (o.goal_id=?1 AND (o.routine_id IS NULL OR o.template_id IS NOT NULL)
+ WHERE ?1='' OR (o.goal_id=?1 AND (o.routine_id IS NULL OR o.template_id IS NOT NULL OR o.envelope_id IS NOT NULL)
  AND (o.episode_id IS NULL OR o.episode_id=g.episode_id)) ORDER BY o.order_id`, goalID)
 	if err != nil {
 		return nil, err

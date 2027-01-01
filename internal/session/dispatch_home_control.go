@@ -49,7 +49,18 @@ func controlDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a G
 		if cmd.Reason != "abandon" || j.State != "blocked" {
 			return empty, ErrInvalidTransition
 		}
+		// dispatch_transition clears the terminal outbox on revision changes.
+		// Preserve an outstanding transport ACK independently of abandonment.
+		var ack string
+		var retry int64
+		err = c.QueryRowContext(ctx, `SELECT ref,retry_ms FROM bot_dispatch_outbox WHERE dispatch_id=? AND kind='ack'`, j.ID).Scan(&ack, &retry)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return empty, err
+		}
 		err = updateOne(ctx, c, `UPDATE bot_dispatches SET resolution='abandon',reason='owner_abandoned',control_revision=control_revision+1 WHERE dispatch_id=? AND control_revision=? AND resolution=''`, []any{j.ID, cmd.Revision})
+		if err == nil && ack != "" {
+			_, err = c.ExecContext(ctx, `INSERT INTO bot_dispatch_outbox(dispatch_id,kind,ref,retry_ms) VALUES(?,'ack',?,?)`, j.ID, ack, retry)
+		}
 	case "instruction", "steer":
 		if j.Order.Harness != dispatch.Native || j.State != "running" || j.Target.RunID == "" || j.UntilMS <= ms {
 			return empty, ErrInvalidTransition
@@ -77,6 +88,9 @@ func controlDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a G
 		err = updateOne(ctx, c, `UPDATE bot_dispatches SET control_revision=control_revision+1 WHERE dispatch_id=? AND control_revision=?`, []any{j.ID, cmd.Revision})
 	default:
 		return empty, ErrInvalid
+	}
+	if err == nil && (cmd.Action == "cancel" || cmd.Action == "resolve") && j.Order.SpecVersion == 2 {
+		err = reduceAfterFact(ctx, c, j.Order.GoalID, ms)
 	}
 	r.ControlRevision++
 	return r, err

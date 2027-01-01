@@ -12,6 +12,10 @@ This document separates architecture claims from evidence. The [Go runtime evide
 
 `TestV52PublicationRoundTrip`, `TestV52DeliveryGuards` and `TestV52ApplyDowngradeGuard` cover migration, corruption and outstanding obligations. `TestDispatchCandidateNative/delivery` exercises the manual wait, lost global acknowledgement, fast CAS, dirty checkout, moved base, re-verification and revoked issuance with and without trustworthy history. `TestPublicationInheritedLockFencesOrphanGit` and `TestPublicationRetentionAndExplicitPush` cover late writers and local refs. `TestApplyCheckoutRefLockAndBranchRace`, `TestApplyRestartAfterGitBeforeSettlement` and `TestApplyResolutionRetiredFullExactIdentity` check partial writes, recovery without replay and resolution at capacity.
 
+## Slice C validation (0053, Host 1.23)
+
+`TestV53LosslessRollback`, `TestV53DownBounds`, `TestV53SchemaGuards` and `TestV53FrozenUsage` distinguish reversible migration from loss of new obligations. `TestAvailableBudgetHandoffUTC`, `TestDelegationReceiptCrossProduct`, `TestDispatchAccountingLateNegative` and `TestBudgetUpdateWatchPreservesApproval` exercise the ledger. `TestDispatchCandidateNative/delivery_envelope` loses the global receipt, derives from zero orders and publishes on the last authorized request. `TestDispatchTargetCancellationFence`, `TestDispatchHoldZeroStartAtomic`, `TestContractDriftParentCASAndStop` and `TestDelegationSDKMinimumAuthority` cover isolation, transactional recovery, parent-only respawn and per-capability denial.
+
 ## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
 
 - **Go toolchain alignment (E8-09):** `go.mod` specifies minimum module version `go 1.23.0`; governed Hosted CI (`.github/workflows/go-runtime.yml`, `.github/workflows/release.yml`) validates with Go `1.27.x` and `CGO_ENABLED=1` for SQLite.

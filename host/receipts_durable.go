@@ -1309,6 +1309,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, reqCaps, *existing, write)
 	}
 
+	if m.Name == hostapi.MethodWorktreesResolveDispatchHold {
+		return env.resolveTargetHold(ctx, baseRec, write)
+	}
 	env.effect = &mutationEffect{}
 	var resp any
 	var execErr error

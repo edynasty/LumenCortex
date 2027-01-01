@@ -301,6 +301,59 @@ export type WorktreeVerifyApplyRequest = {
   expectedHead: string;
 };
 
+export type DispatchHoldQuery = {
+  after: number;
+  limit: number;
+};
+
+export type DispatchHoldResolution = {
+  home: string;
+  dispatchId: string;
+  incarnation: string;
+  checkoutId: string;
+  expectedFence: number;
+  digest: string;
+  processTreeStopped: boolean;
+  checkoutClean: boolean;
+  externalSessionClosed: boolean;
+};
+
+export type HubRespawnDriftedRequest = {
+  parentSessionId: string;
+  taskId: string;
+  childSessionId: string;
+  workUnitId: string;
+  expectedContractRev: number;
+  expectedRevision: number;
+};
+
+export type DispatchHoldView = {
+  home: string;
+  dispatchId: string;
+  incarnation: string;
+  checkoutId: string;
+  harness: string;
+  state: string;
+  fence: number;
+  untilMs: number;
+  digest: string;
+  executorUnconfirmed: boolean;
+  effectUnconfirmed: boolean;
+};
+
+export type DispatchHoldPage = {
+  items: DispatchHoldView[];
+  nextCursor?: number;
+};
+
+export type DispatchHoldReceipt = {
+  home: string;
+  dispatchId: string;
+  fence: number;
+  state: string;
+  proofDigest: string;
+};
+
 export type WorktreeApplyResolution = {
   namespace: string;
   commandId: string;

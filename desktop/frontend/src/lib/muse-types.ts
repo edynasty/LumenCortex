@@ -150,7 +150,102 @@ export type RoutineQuota = { maxAttempts: number; maxRequests: number; maxTools:
 export type DispatchLimits = { maxRequests: number; maxTools: number; maxWallMs: number; deadlineMs: number; maxChangedFiles: number; maxChangeBytes: number; maxPatchBytes: number; externalFallback: boolean };
 export type MuseWorkspace = { id: string; name: string; state: string; trusted: boolean };
 export type Identity = { namespace: string; id: string };
+export type DispatchLimitsV2 = Omit<DispatchLimits, "externalFallback"> & { verifyMs: number };
+export type BaselineAcceptance = { status: string; baseOid: string; checkSetDigest: string; approvalEpoch: number };
+export type GoalViewV2 = { botId: string; goalId: string; bindingId: string; state: string; reason?: string; revision: number; specDigest: string; acceptanceVersion: number; budget: GoalBudgetView };
+export type BudgetCeiling = {
+  limits: CampaignLimits;
+  maxExtDispatches: number;
+  maxExtWallMs: number;
+};
+export type GoalBudgetUpdateRequestV2 = {
+  botId: string;
+  goalId: string;
+  expectedRevision: number;
+  expectedDigest: string;
+  routineId?: string;
+  routineDigest?: string;
+  routineRevision?: number;
+  grantId?: string;
+  grantRevision?: number;
+  before: BudgetCeiling;
+  after: BudgetCeiling;
+};
+export type EnvelopeSpec = {
+  goalId: string;
+  bindingId: string;
+  targetRef: string;
+  allowedPaths: string[];
+  readOnlyPaths?: string[];
+  protectedPaths?: string[];
+  allowedHarnesses: string[];
+  allowedProfiles: string[];
+  candidate: Omit<DeliveryCandidate, "mode"> & { mode: "checks" | "report_keys" | "final_sha256" };
+  maxPerOrderLimits: DispatchLimitsV2;
+  externalFallback: boolean;
+  maxPublishVerifyMs: number;
+  allowAutoMerge: boolean;
+  activation: string;
+  model?: string;
+  mode?: string;
+  maxCognitionMode: "disabled";
+  networkPolicy: "disabled";
+  expiresMs: number;
+};
+export type PrepareEnvelopeRequest = {
+  botId: string;
+  expectedRevision: number;
+  spec: EnvelopeSpec;
+};
+export type EnvelopeCAS = {
+  botId: string;
+  envelopeId: string;
+  expectedRevision: number;
+  expectedDigest: string;
+  external: boolean;
+};
+export type EnvelopeQuery = {
+  botId: string;
+  goalId: string;
+  cursor?: string;
+  limit: number;
+};
+export type EnvelopeResult = {
+  botId: string;
+  goalId: string;
+  envelopeId: string;
+  revision: number;
+  digest: string;
+  state: string;
+  expiresMs: number;
+};
+export type EnvelopeView = {
+  receipt: EnvelopeResult;
+  workspaceId: string;
+  incarnation: string;
+  scopeGeneration: number;
+  authorityRevision: number;
+  clientId: string;
+  generation: string;
+  spec: EnvelopeSpec;
+  configDigest?: string;
+  externalDigest?: string;
+  deliveryPolicy?: string;
+  baselineAcceptance?: BaselineAcceptance;
+  noBusinessAcceptanceCriterion: boolean;
+};
+export type EnvelopePage = {
+  items: EnvelopeView[];
+  nextCursor?: string;
+};
 export type MuseAPI = {
+  GoalBudgetUpdateV2: [GoalBudgetUpdateRequestV2, GoalResult, true];
+  DelegationPrepare: [PrepareEnvelopeRequest, EnvelopeResult, true];
+  DelegationAuthorize: [EnvelopeCAS, EnvelopeResult, true];
+  DelegationRevoke: [EnvelopeCAS, EnvelopeResult, true];
+  DelegationList: [EnvelopeQuery, EnvelopePage, false];
+  GoalGetV2: [GoalGetRequest, GoalViewV2, false];
+  GoalBudgetGetV2: [GoalGetRequest, GoalBudgetView, false];
   BotSoulGet: [BotMemoryGetRequest, BotMemoryView, false];
   BotSoulUpdate: [BotMemoryUpdateRequest, BotMemoryUpdateResult, true];
   BotSkillList: [BotGetRequest, BotSkillListView, false];

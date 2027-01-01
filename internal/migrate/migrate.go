@@ -74,6 +74,9 @@ const receiptsVersion = 31
 // publicationVersion adds workspace-only checkout evidence to host_command_receipts.
 const publicationVersion = 52
 
+// delegationVersion replaces the manual-only publication guard with an exclusive choice.
+const delegationVersion = 53
+
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
 
@@ -426,14 +429,64 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 			 ('apply_checkout','apply_state','apply_proof') AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)=3
 			AND (SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger') AND name IN (
 			 'idx_dispatch_merge_active','idx_merge_ref_owner','idx_dispatch_merge_goal','idx_apply_unresolved',
-			 'merge_manual_required','merge_approval_identity','merge_approval_immutable','merge_terminal_wake',
+			 'merge_approval_identity','merge_approval_immutable','merge_terminal_wake',
 			 'dispatch_grant_stop','apply_keep_proof','apply_keep_unresolved','merge_goal_stop','merge_grant_stop',
-			 'merge_private_stop') AND instr(?1,char(10)||sql||';')>0)=14`, set.up[publicationVersion-1].sql).Scan(&valid)
+			 'merge_private_stop') AND instr(?1,char(10)||sql||';')>0)=13
+			AND (?2>=53 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='merge_manual_required'
+			 AND instr(?1,char(10)||sql||';')>0))`, set.up[publicationVersion-1].sql, version).Scan(&valid)
 		if err != nil {
 			return err
 		}
 		if !valid {
 			return fmt.Errorf("%w at version %d: expected publication and checkout guards (0052)", ErrSchemaMismatch, version)
+		}
+	}
+	if version >= delegationVersion {
+		// As in 0052, compare the complete definitions. In particular, checking
+		// only the key or name of a partial index cannot prove its predicate.
+		err := q.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_delegation_envelopes' AND instr(?1,sql||';')=1)
+			AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='merge_manual_required')
+			AND (SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger','view') AND name IN (
+			 'idx_delegation_active_goal','idx_delegation_envelope_goal','idx_work_order_envelope','idx_work_order_unit','idx_target_omp_hold',
+			 'merge_envelope_binding','merge_envelope_immutable','target_hold_init','target_hold_admit','target_hold_issue',
+			 'routine_campaign_usage','notification_goal','notification_reconcile','delegation_envelope_stop','envelope_private_stop',
+			 'envelope_goal_stop','envelope_authority_stop','envelope_binding_stop') AND instr(?1,char(10)||sql||';')>0)=18
+			AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('idx_dispatch_live','idx_dispatch_worker')
+			 AND instr(?2,char(10)||sql||';')>0)=2
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='envelope_id' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='work_unit_id' AND type='TEXT' AND "notnull"=1 AND dflt_value='''''')
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='contract_rev' AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')
+			AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_work_orders') WHERE "from"='envelope_id' AND "table"='bot_delegation_envelopes')
+			AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_dispatch_merges') WHERE "from"='envelope_id' AND "table"='bot_delegation_envelopes')
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_merges'
+			 AND instr(sql,'CHECK((manual_approval_id IS NOT NULL) <> (envelope_id IS NOT NULL))')>0)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='reconcile_event_revision' AND type='INTEGER' AND "notnull"=0)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('routines') WHERE name='contract_version' AND type='INTEGER' AND "notnull"=1 AND dflt_value='1')
+			AND (SELECT count(*) FROM pragma_table_info('campaign_budgets') WHERE name IN
+			 ('unknown_tools','unknown_attempts','max_ext_dispatches','max_ext_wall_ms','ext_dispatches','ext_wall_ms','unknown_ext_ms','unknown_ext_dispatches')
+			 AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=8
+			AND EXISTS(SELECT 1 FROM pragma_table_info('routine_usage') WHERE name='unknown_tools' AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_reservations') WHERE name IN
+			 ('usage_known','effect_confirmed') AND type='INTEGER' AND "notnull"=1 AND dflt_value='1')=2
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_reservations') WHERE name='reconciled_from_result_id' AND type='TEXT' AND "notnull"=0)
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_reservations') WHERE name IN
+			 ('provisional_ms','overrun_ms','unknown_attempts','max_ext_dispatches','max_ext_ms','ext_dispatches','unknown_ext_dispatches','ext_wall_ms','unknown_ext_ms')
+			 AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=9
+			AND (SELECT count(*) FROM pragma_table_info('dispatch_tickets') WHERE name IN
+			 ('contract_rev','effect_unconfirmed','executor_unconfirmed') AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=3
+			AND EXISTS(SELECT 1 FROM pragma_table_info('dispatch_tickets') WHERE name='effect_resolution' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dispatch_tickets'
+			 AND instr(sql,'CHECK(executor_unconfirmed IN (0,1) AND (executor_unconfirmed=0 OR (session_id IS NOT NULL AND effect_unconfirmed=1)))')>0
+			 AND instr(sql,'CHECK(effect_unconfirmed IN (0,1))')>0
+			 AND instr(sql,'CHECK(effect_resolution IS NULL OR
+ (json_valid(effect_resolution) AND json_type(effect_resolution)=''object'' AND length(CAST(effect_resolution AS BLOB))<=2048))')>0)`,
+			set.up[delegationVersion-1].sql, set.up[46-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected delegation, accounting and Target holds (0053)", ErrSchemaMismatch, version)
 		}
 	}
 	return nil
@@ -487,6 +540,33 @@ func refuseActiveReceipts(ctx context.Context, path string, v int) error {
 	}
 	if n > 0 {
 		return fmt.Errorf("%w: %d active or unresolved receipts remain; database stays at version %d", ErrActiveCommandReceipts, n, v)
+	}
+	return nil
+}
+
+// keep_53 guards the columns being dropped. It cannot by itself guarantee
+// that 0052 can still interpret the facts in the columns it keeps: its usage
+// view omits unknown balances, and its V2 contracts only support native jobs.
+// Run this check under the same BEGIN IMMEDIATE as the literal DOWN body.
+func refuseDelegationHistory(ctx context.Context, conn *sql.Conn) error {
+	var reason string
+	err := conn.QueryRowContext(ctx, `SELECT CASE
+	 WHEN EXISTS(SELECT 1 FROM campaign_budgets WHERE unknown_requests<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM routine_usage WHERE unknown_requests<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM bot_dispatch_reservations WHERE unknown_requests<>0 OR unknown_tools<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM campaign_ledger WHERE state='unknown') THEN 'unresolved usage'
+	 WHEN EXISTS(SELECT 1 FROM dispatch_tickets WHERE spec_version=2 AND harness='omp')
+	   OR EXISTS(SELECT 1 FROM bot_work_orders WHERE spec_version=2 AND json_extract(spec,'$.harness')='omp') THEN 'external V2 contract'
+	 WHEN EXISTS(SELECT 1 FROM notification_events e JOIN notification_deliveries d USING(event_id)
+	   WHERE e.event_type='goal.reconciliation_required' AND d.state IN ('queued','retry_wait','delivering','delivery_unknown')) THEN 'pending reconciliation notification'
+	 WHEN EXISTS(SELECT 1 FROM host_command_receipts WHERE method IN
+	   ('goal.budget.updateV2','bot.delegation.prepare','bot.delegation.authorize','bot.delegation.revoke')) THEN 'delegation command receipt'
+	 ELSE '' END`).Scan(&reason)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return fmt.Errorf("0052 cannot preserve %s", reason)
 	}
 	return nil
 }
@@ -758,6 +838,12 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 		return v, v, err
 	}
 	for i := v; i > to; i-- {
+		if i == delegationVersion && set.up[i-1].name == "0053_delegation_accounting.sql" {
+			if err := refuseDelegationHistory(ctx, conn); err != nil {
+				rollback(conn)
+				return v, v, fmt.Errorf("down migration %s: %w", set.down[i].name, err)
+			}
+		}
 		if _, err := conn.ExecContext(ctx, set.down[i].sql); err != nil {
 			rollback(conn)
 			return v, v, fmt.Errorf("down migration %s: %w", set.down[i].name, err)

@@ -145,6 +145,7 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	s.mu.Unlock()
 	phaseTimeout := job.Order.SpecVersion == 2 && (ev.Reason == "verify_timeout" || ev.Reason == "budget_deadline")
 	if !phaseTimeout && (ctx.Err() != nil || cancelled || !time.Now().Before(deadline)) {
+		ev.Drift = nil
 		ev.State, ev.Reason = "cancelled", "cancelled"
 		switch {
 		case errors.Is(context.Cause(ctx), errDispatchChange):
@@ -292,7 +293,9 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		var stopWorker context.CancelFunc
 		ctx, stopWorker = context.WithDeadlineCause(ctx, deadline, agent.ErrRunDeadline)
 		defer stopWorker()
-		prepared.loopOpts.Deadline = deadline
+		if prepared != nil {
+			prepared.loopOpts.Deadline = deadline
+		}
 		ev.WallMS = max(int64(0), workerStart.UnixMilli()-startedMS)
 	}
 	started := hooks.Started(ctx, t.Target)
@@ -350,6 +353,17 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		if errors.Is(context.Cause(ctx), agent.ErrRunDeadline) || ev.WallMS > job.Order.Limits.WallMS {
 			ev.State, ev.Reason = "failed", "budget_deadline"
 			return
+		}
+		if prepared != nil && job.Order.WorkUnitID != "" && ev.State == "failed" && ev.Changes.Complete && ev.Changes.WithinScope && ev.Changes.WithinLimits {
+			drift, readErr := e.store.DispatchDrift(inspect, job)
+			if readErr != nil {
+				ev.State, ev.Reason = "blocked", "measurement_incomplete"
+				return
+			}
+			if drift != nil {
+				ev.State, ev.Reason, ev.Drift = "blocked", "contract_drift", drift
+				return
+			}
 		}
 		if job.Order.AcceptanceMode() == "checks" && ev.State == "succeeded" && ev.Changes.Complete && ev.Changes.WithinScope && ev.Changes.WithinLimits && ev.CleanupConfirmed {
 			if err := hooks.Guard(outer, outer.Err); err != nil {

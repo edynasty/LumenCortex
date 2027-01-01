@@ -91,7 +91,7 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 			allow = append(allow, "write_file", "replace_in_file", "edit_lines")
 		}
 		if spec.SpecVersion == 2 {
-			allow = append(allow, "search_text", "find_files", "run_pinned_checks")
+			allow = append(allow, "search_text", "find_files", "run_pinned_checks", toolset.ToolReportContractDrift)
 			allow = slices.DeleteFunc(allow, func(name string) bool { return !slices.Contains(spec.Candidate.Tools, name) })
 			if len(allow) != len(spec.Candidate.Tools) {
 				return a, nil, dispatch.ErrContract
@@ -143,6 +143,12 @@ type dispatchTools struct {
 	feedback     func(context.Context) (protocol.ToolResult, error)
 }
 
+func (d dispatchTools) SentinelSpecs() []protocol.ToolSpec {
+	if slices.Contains(d.allow, toolset.ToolReportContractDrift) {
+		return []protocol.ToolSpec{toolset.ContractDriftSpec()}
+	}
+	return nil
+}
 func (d dispatchTools) Specs(allow []string) []protocol.ToolSpec {
 	names := boundChildTools(allow, d.allow)
 	specs := d.set.Specs(names)

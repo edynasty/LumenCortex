@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -15,10 +16,15 @@ import (
 // Target boundary consists only of the signed fixed-field evidence it returns.
 func deliveryFixture(t *testing.T, accepted bool) (*Store, dispatch.Command, dispatch.MergeCommand) {
 	t.Helper()
+	return deliveryWithAttempts(t, accepted, 1)
+}
+
+func deliveryWithAttempts(t *testing.T, accepted bool, attempts int64) (*Store, dispatch.Command, dispatch.MergeCommand) {
+	t.Helper()
 	ctx := t.Context()
 	s, old, order := v2Order(t)
 	p := old.GoalSpec
-	p.Limits.Attempts = 1
+	p.Limits.Attempts = attempts
 	p.Acceptance.Delivery = true
 	p.Acceptance.Candidate.ReadDeps = []string{"private-read-dependency"}
 	r, err := s.CreateCandidateGoal(ctx, p, "create-delivery", "owner", order.IntentDigest)
@@ -44,15 +50,8 @@ func deliveryFixture(t *testing.T, accepted bool) (*Store, dispatch.Command, dis
 	if err != nil || j.State != "admitting" {
 		t.Fatalf("claim target: %s %v", j.State, err)
 	}
-	guard := dispatch.VerificationCertificate{BaseOID: j.Order.Candidate.BaseOID, SubjectOID: strings.Repeat("b", 40), TreeOID: strings.Repeat("c", 40), CheckSetDigest: dispatch.CheckSetDigest(j.Order.Candidate.GuardChecks), ApprovalEpoch: 1, VerificationID: strings.Repeat("d", 32), PassedBitmap: 1, EvidenceDigest: sha("a")}
-	business := guard
-	business.VerificationID = strings.Repeat("e", 32)
-	if !accepted {
-		business.PassedBitmap = 0
-	}
-	e := dispatch.Evidence{DispatchID: j.ID, OrderDigest: j.Order.Digest, Harness: dispatch.Native, ResultID: "result", State: "succeeded", Verified: true, CleanupConfirmed: true, SettingsConfirmed: true, UsageKnown: true, Requests: 1, WallMS: 5, Certificate: &guard, AcceptanceCertificate: &business,
-		Target: dispatch.RunRef{WorkspaceID: j.Order.WorkspaceID, Incarnation: j.Order.Incarnation, SessionID: "target", RunID: "run", CheckoutID: "checkout", Epoch: 1}, Changes: dispatch.Changes{Complete: true, WithinLimits: true, WithinScope: true, Digest: sha("b"), Baseline: guard.BaseOID}}
-	e.Digest = dispatch.EvidenceDigest(e)
+	e := deliveryEvidence(j, accepted)
+	guard := e.Certificate
 	for range 2 {
 		if err := s.FinishDispatch(ctx, j.Lease, e, true); err != nil {
 			t.Fatal(err)
@@ -67,6 +66,242 @@ func deliveryFixture(t *testing.T, accepted bool) (*Store, dispatch.Command, dis
 		t.Fatalf("pending candidate lost: %+v %v", pending, err)
 	}
 	return s, order, dispatch.MergeCommand{OperationID: "publish", Actor: "owner", Action: "bot.dispatch.merge", IntentDigest: order.IntentDigest, BotID: g.BotID, AuthorityRevision: g.AuthorityRevision, GoalID: g.ID, DispatchID: j.ID, SourceCommit: guard.SubjectOID, TargetRef: "refs/lcx/delivery/" + g.ID, ExpectedOldOID: guard.BaseOID, ExpectedRevision: g.Revision, VerifyMS: 10000, ExpiryMS: g.Limits.DeadlineMS}
+}
+
+func deliveryEvidence(j dispatch.Job, accepted bool) dispatch.Evidence {
+	c := j.Order.Candidate
+	guard := dispatch.VerificationCertificate{BaseOID: c.BaseOID, SubjectOID: strings.Repeat("b", 40), TreeOID: strings.Repeat("c", 40), CheckSetDigest: dispatch.CheckSetDigest(c.GuardChecks), ApprovalEpoch: c.GuardChecks[0].ApprovalEpoch, VerificationID: strings.Repeat("d", 32), PassedBitmap: dispatch.Mask(len(c.GuardChecks)), EvidenceDigest: sha("a")}
+	business := guard
+	business.VerificationID = strings.Repeat("e", 32)
+	business.CheckSetDigest = dispatch.CheckSetDigest(c.AcceptanceChecks)
+	business.PassedBitmap = 0
+	if accepted {
+		business.PassedBitmap = dispatch.Mask(len(c.AcceptanceChecks))
+	}
+	e := dispatch.Evidence{DispatchID: j.ID, OrderDigest: j.Order.Digest, Harness: dispatch.Native, ResultID: "result", State: "succeeded", Verified: true, CleanupConfirmed: true, SettingsConfirmed: true, UsageKnown: true, Requests: 1, WallMS: 5, Certificate: &guard, AcceptanceCertificate: &business,
+		Target: dispatch.RunRef{WorkspaceID: j.Order.WorkspaceID, Incarnation: j.Order.Incarnation, SessionID: "target", RunID: "run", CheckoutID: "checkout", Epoch: 1}, Changes: dispatch.Changes{Complete: true, WithinLimits: true, WithinScope: true, Digest: sha("b"), Baseline: guard.BaseOID}}
+	e.Digest = dispatch.EvidenceDigest(e)
+	return e
+}
+
+func TestDelegationPublishAfterExhaustion(t *testing.T) {
+	ctx := t.Context()
+	for _, accepted := range []bool{true, false} {
+		s, j := delegatedJob(t, true)
+		if _, err := s.db.Exec(`UPDATE campaign_budgets SET attempts=max_attempts-1 WHERE goal_id=?`, j.Order.GoalID); err != nil {
+			t.Fatal(err)
+		}
+		e := deliveryEvidence(j, accepted)
+		for range 2 {
+			if err := s.FinishDispatch(ctx, j.Lease, e, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if count(t, s, `SELECT count(*) FROM bot_dispatch_merges WHERE dispatch_id=? AND envelope_id IS NOT NULL AND manual_approval_id IS NULL AND state='queued'`, j.ID) != 1 {
+			g, err := s.Goal(ctx, j.Order.GoalID)
+			job, readErr := s.Dispatch(ctx, j.ID)
+			t.Fatalf("missing singly authorized autopublish: goal=%s/%s %v dispatch=%s/%s %v", g.State, g.Reason, err, job.State, job.Reason, readErr)
+		}
+		if _, err := s.db.Exec(`UPDATE bot_execution_grants SET expires_ms=1 WHERE grant_id=?`, j.Order.GrantID); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if err := s.RecoverGoals(ctx, j.Order.BotID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m, err := s.ClaimMerge(ctx, "publisher", 60000)
+		if err != nil || m.DispatchID != j.ID || m.VerifyMS <= 0 || m.RemainingMS != m.VerifyMS || m.ExpectedOldOID != e.Certificate.BaseOID || m.EnvelopeID != j.Order.EnvelopeID {
+			t.Fatalf("recovery failed to claim original authority: %q %v", m.State, err)
+		}
+		m.Certificate, m.AcceptanceCertificate = e.Certificate, e.AcceptanceCertificate
+		m.CandidateOID, m.CandidateTree, m.VerificationPolicy = m.SourceCommit, m.SourceTree, j.Order.DeliveryPolicy
+		if err := s.IssueMerge(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		m.EvidenceDigest = sha("d")
+		if err := s.FinishMerge(ctx, m, "applied", ""); err != nil {
+			t.Fatal(err)
+		}
+		g, err := s.Goal(ctx, j.Order.GoalID)
+		want := "budget_exhausted"
+		if accepted {
+			want = "completed"
+		}
+		if err != nil || g.State != want || g.DueMS != 0 || count(t, s, `SELECT count(*) FROM bot_dispatch_merges WHERE dispatch_id=?`, j.ID) != 1 {
+			t.Fatalf("false acceptance or duplicate publication: %s/%s %v", g.State, g.Reason, err)
+		}
+	}
+}
+
+func TestDelegationPublicationFences(t *testing.T) {
+	ctx := t.Context()
+	for _, phase := range []string{"expiry", "digest", "auto", "revoked", "privacy", "issued"} {
+		t.Run(phase, func(t *testing.T) {
+			s, j := delegatedJob(t, true)
+			e := deliveryEvidence(j, true)
+			if err := s.FinishDispatch(ctx, j.Lease, e, true); err != nil {
+				t.Fatal(err)
+			}
+			m, err := s.ClaimMerge(ctx, "publisher", 60000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Certificate, m.AcceptanceCertificate = e.Certificate, e.AcceptanceCertificate
+			m.CandidateOID, m.CandidateTree, m.VerificationPolicy = m.SourceCommit, m.SourceTree, j.Order.DeliveryPolicy
+			if phase == "issued" {
+				if err := s.IssueMerge(ctx, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch phase {
+			case "expiry":
+				_, err = s.db.Exec(`UPDATE bot_delegation_envelopes SET expires_ms=1 WHERE envelope_id=?`, m.EnvelopeID)
+			case "digest":
+				_, err = s.db.Exec(`UPDATE bot_delegation_envelopes SET digest='forged' WHERE envelope_id=?`, m.EnvelopeID)
+			case "auto":
+				_, err = s.db.Exec(`UPDATE bot_delegation_envelopes SET spec=json_set(spec,'$.allowAutoMerge',json('false')) WHERE envelope_id=?`, m.EnvelopeID)
+			case "revoked", "issued":
+				_, err = s.db.Exec(`UPDATE bot_delegation_envelopes SET state='revoked' WHERE envelope_id=?`, m.EnvelopeID)
+			case "privacy":
+				_, err = s.db.Exec(`INSERT INTO source_fences(scope_kind,scope_ref,epoch,reason,state,created_at,updated_at) SELECT 'privacy',control_session_id,1,'removed','active','t','t' FROM goals WHERE goal_id=?`, m.GoalID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.CheckMerge(ctx, m) == nil || s.IssueMerge(ctx, m) == nil {
+				t.Fatal("stale authorization issued")
+			}
+			if err := s.RecoverGoals(ctx, j.Order.BotID); err != nil {
+				t.Fatal(err)
+			}
+			g, err := s.Goal(ctx, m.GoalID)
+			if err != nil || g.DueMS != 0 || g.State == "completed" {
+				t.Fatalf("unexpected wake: %s %v", g.State, err)
+			}
+			if phase == "privacy" && count(t, s, `SELECT count(*) FROM bot_delegation_envelopes WHERE envelope_id=? AND spec='{}' AND state='revoked'`, m.EnvelopeID) != 1 {
+				t.Fatal("authorization body retained")
+			}
+			if phase == "issued" && (g.State != "waiting_reconcile" || count(t, s, `SELECT count(*) FROM bot_dispatch_merges WHERE merge_id=? AND state='issuing'`, m.ID) != 1) {
+				t.Fatal("revocation lost issued CAS")
+			}
+		})
+	}
+}
+
+func TestDelegationPublishAtomicAndRebased(t *testing.T) {
+	ctx := t.Context()
+	s, j := delegatedJob(t, true)
+	e := deliveryEvidence(j, true)
+	if _, err := s.db.Exec(`CREATE TRIGGER refuse_publication BEFORE INSERT ON bot_dispatch_merges BEGIN SELECT raise(ABORT,'publication insert failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishDispatch(ctx, j.Lease, e, true); err == nil {
+		t.Fatal("partial settlement committed")
+	}
+	if count(t, s, `SELECT count(*) FROM bot_dispatches d JOIN bot_dispatch_reservations r USING(dispatch_id) WHERE d.dispatch_id=? AND d.result_id IS NULL AND r.state='held'`, j.ID) != 1 || count(t, s, `SELECT count(*) FROM bot_dispatch_commands WHERE action='auto_publish'`) != 0 {
+		t.Fatal("failed publication consumed the receipt or left an orphan command")
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER refuse_publication`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishDispatch(ctx, j.Lease, e, true); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.ClaimMerge(ctx, "publisher", 60000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ObservedOID = strings.Repeat("d", 40)
+	if err = s.FinishMerge(ctx, m, "superseded_base", "base_changed"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.ClaimMerge(ctx, "publisher", 60000)
+	if err != nil || next.OperationID == m.OperationID || next.ExpectedOldOID != m.ObservedOID || next.EnvelopeID != j.Order.EnvelopeID {
+		t.Fatal("no new approval for the observed head", err)
+	}
+	next.CandidateOID, next.CandidateTree, next.VerificationPolicy = next.SourceCommit, next.SourceTree, j.Order.DeliveryPolicy
+	next.Certificate, next.AcceptanceCertificate = e.Certificate, e.AcceptanceCertificate
+	if err = s.IssueMerge(ctx, next); err == nil {
+		t.Fatal("reused original certificate under superseding head")
+	}
+	if _, err = s.db.Exec(`UPDATE bot_dispatch_merges SET expected_old_oid=? WHERE merge_id=?`, m.ExpectedOldOID, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.Merge(ctx, next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckMerge(ctx, stale) == nil {
+		t.Fatal("mutable merge was substituted for its signed intent")
+	}
+}
+
+func TestDelegationManualOnlyAndExpiry(t *testing.T) {
+	ctx := t.Context()
+	s, j := delegatedJob(t, false)
+	if err := s.FinishDispatch(ctx, j.Lease, deliveryEvidence(j, true), true); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.Goal(ctx, j.Order.GoalID)
+	if err != nil || g.State != "waiting_publish" || count(t, s, `SELECT count(*) FROM bot_dispatch_merges`) != 0 {
+		t.Fatal("manual envelope issued", g.State, err)
+	}
+	if _, err = s.db.Exec(`UPDATE bot_delegation_envelopes SET expires_ms=1 WHERE envelope_id=?`, j.Order.EnvelopeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimMerge(ctx, "sweeper", 60000); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	g, err = s.Goal(ctx, g.ID)
+	if err != nil || g.State != "blocked" || g.Reason != "envelope_revoked" || g.DueMS != 0 {
+		t.Fatal("orphan after expiry", g.State, g.Reason, err)
+	}
+}
+
+func TestDelegationAlertLifetimeAcrossFacts(t *testing.T) {
+	ctx := t.Context()
+	s, j := delegatedJob(t, true)
+	notificationChannel(t, s, "system")
+	changeDebt := func(n int64) {
+		t.Helper()
+		if err := s.writeTx(ctx, func(c *sql.Conn) error {
+			if _, err := c.ExecContext(ctx, `UPDATE campaign_budgets SET unknown_tools=? WHERE goal_id=?`, n, j.Order.GoalID); err != nil {
+				return err
+			}
+			return reduceAfterFact(ctx, c, j.Order.GoalID, time.Now().UnixMilli())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changeDebt(1)
+	g, err := s.Goal(ctx, j.Order.GoalID)
+	if err != nil || g.State != "waiting_dispatch" || g.ReconcileEventRevision != g.Revision || s.CheckDispatch(ctx, j.Lease) != nil {
+		t.Fatal("alert interrupted healthy work", g.State, err)
+	}
+	if err = s.FinishDispatch(ctx, j.Lease, deliveryEvidence(j, true), true); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.ClaimMerge(ctx, "publisher", 60000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Certificate, m.AcceptanceCertificate = m.Job.Evidence.Certificate, m.Job.Evidence.AcceptanceCertificate
+	m.CandidateOID, m.CandidateTree, m.VerificationPolicy = m.SourceCommit, m.SourceTree, j.Order.DeliveryPolicy
+	if err = s.IssueMerge(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	changeDebt(0)
+	if count(t, s, `SELECT count(*) FROM notification_events e JOIN notification_deliveries d USING(event_id) JOIN goals g USING(goal_id) WHERE e.event_type='goal.reconciliation_required' AND e.source_revision=? AND e.source_revision=g.reconcile_event_revision AND d.state='queued' AND g.reason='waiting_reconcile'`, g.ReconcileEventRevision) != 1 {
+		t.Fatal("sibling closure suppressed the shared alert")
+	}
+	m.EvidenceDigest = sha("a")
+	if err = s.FinishMerge(ctx, m, "applied", ""); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, s, `SELECT count(*) FROM notification_events e JOIN notification_deliveries d USING(event_id) JOIN goals g USING(goal_id) WHERE e.event_type='goal.reconciliation_required' AND e.source_revision=? AND g.reconcile_event_revision IS NULL AND d.state='suppressed' AND g.state='completed'`, g.ReconcileEventRevision) != 1 {
+		t.Fatal("last reconciliation did not close the alert")
+	}
 }
 
 func claimPublication(t *testing.T, s *Store, cmd dispatch.MergeCommand) dispatch.Merge {
@@ -312,10 +547,7 @@ func TestMergeManualDecisionsAndEvidenceIsolation(t *testing.T) {
 
 func TestDeliveryRebaseVerificationAndNextOrder(t *testing.T) {
 	ctx := t.Context()
-	s, order, cmd := deliveryFixture(t, true)
-	if _, err := s.db.Exec(`UPDATE campaign_budgets SET max_attempts=3 WHERE goal_id=?`, cmd.GoalID); err != nil {
-		t.Fatal(err)
-	}
+	s, order, cmd := deliveryWithAttempts(t, true, 3)
 	first := claimPublication(t, s, cmd)
 	if err := s.FinishMerge(ctx, first, "superseded_base", "base_changed"); err != nil {
 		t.Fatal(err)
@@ -435,6 +667,88 @@ func TestPublicationReconciliationIsDeliverable(t *testing.T) {
 	w, err := s.claimNotification(ctx, time.Now().Add(time.Second))
 	if err != nil || w.EventType != "goal.reconciliation_required" || w.DeliveryID == "" {
 		t.Fatal("unresolved publication suppressed", w.EventType, err)
+	}
+}
+
+func TestPublicationAlertSurvivesRevisionAndClosesOnResolution(t *testing.T) {
+	ctx := t.Context()
+	s, _, cmd := deliveryFixture(t, true)
+	notificationChannel(t, s, "system")
+	m := claimPublication(t, s, cmd)
+	if err := s.IssueMerge(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	m.EvidenceDigest = sha("a")
+	if err := s.FinishMerge(ctx, m, "outcome_unknown", "missing_history"); err != nil {
+		t.Fatal(err)
+	}
+	// A later controller revision is not evidence of a Git outcome.
+	if _, err := s.db.Exec(`UPDATE goals SET revision=revision+1 WHERE goal_id=?`, cmd.GoalID); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := s.RecoverGoals(ctx, cmd.BotID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count(t, s, `SELECT count(*) FROM notification_events WHERE goal_id=? AND event_type='goal.reconciliation_required'`, cmd.GoalID) != 1 || count(t, s, `SELECT count(*) FROM goal_attempts WHERE goal_id=?`, cmd.GoalID) != 0 {
+		t.Fatal("restart replayed alert or admitted model work")
+	}
+	w, err := s.claimNotification(ctx, time.Now().Add(time.Second))
+	if err != nil || w.EventType != "goal.reconciliation_required" || w.DeliveryID == "" {
+		t.Fatalf("revision suppressed open alert: %q %v", w.EventType, err)
+	}
+	cmd.Action, cmd.OperationID, cmd.MergeID = "bot.dispatch.resolveMerge", "resolve", m.ID
+	cmd.ExpectedFence, cmd.ActualOID, cmd.Resolution, cmd.EvidenceDigest = m.Fence, m.ExpectedOldOID, "cancelled", m.EvidenceDigest
+	if _, err := s.MergeCommand(ctx, cmd); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, s, `SELECT count(*) FROM goals WHERE goal_id=? AND reconcile_event_revision IS NULL AND state='budget_exhausted'`, cmd.GoalID) != 1 || count(t, s, `SELECT count(*) FROM notification_deliveries WHERE delivery_id=? AND state='delivering'`, w.DeliveryID) != 1 {
+		t.Fatal("resolution left an open alert or overwrote an in-flight delivery")
+	}
+}
+
+func TestPublicationRefusesStaleAccountingProof(t *testing.T) {
+	ctx := t.Context()
+	s, _, cmd := deliveryFixture(t, true)
+	m := claimPublication(t, s, cmd)
+	if _, err := s.db.Exec(`UPDATE bot_dispatches SET evidence=json_set(evidence,'$.Digest','forged') WHERE dispatch_id=?`, m.DispatchID); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckMerge(ctx, m) == nil || s.IssueMerge(ctx, m) == nil {
+		t.Fatal("issued after the Home proof lost its digest binding")
+	}
+	if count(t, s, `SELECT count(*) FROM bot_dispatch_merges WHERE merge_id=? AND state='verifying'`, m.ID) != 1 {
+		t.Fatal("failed signing advanced the publication")
+	}
+}
+
+func TestPublicationPrivacyFenceDoesNotAuthorizeRecovery(t *testing.T) {
+	ctx := t.Context()
+	s, _, cmd := deliveryFixture(t, true)
+	m := claimPublication(t, s, cmd)
+	if err := s.IssueMerge(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO source_fences(scope_kind,scope_ref,epoch,reason,state,created_at,updated_at) SELECT 'privacy',control_session_id,1,'removed','active','t','t' FROM goals WHERE goal_id=?`, cmd.GoalID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE bot_dispatch_merges SET lease_ms=0 WHERE merge_id=?`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverGoals(ctx, cmd.BotID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.ClaimMerge(ctx, "recovery", 60000)
+	if err != nil || next.State != "issuing" || next.Fence <= m.Fence || next.Job.Order.Candidate != nil || s.CheckMerge(ctx, next) == nil {
+		t.Fatalf("source loss destroyed the observation or renewed permission: %q %v", next.State, err)
+	}
+	next.EvidenceDigest = sha("a")
+	if err := s.FinishMerge(ctx, next, "outcome_unknown", "history_missing"); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, s, `SELECT count(*) FROM goals WHERE goal_id=? AND reason='session_fenced' AND reconcile_event_revision IS NOT NULL AND due_ms IS NULL`, cmd.GoalID) != 1 || count(t, s, `SELECT count(*) FROM goal_attempts WHERE goal_id=?`, cmd.GoalID) != 0 {
+		t.Fatal("redaction lost unresolved physical facts or resumed the controller")
 	}
 }
 

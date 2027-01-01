@@ -1292,6 +1292,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				switch effect.Tool {
 				case toolset.ToolShowCard:
 					pending = kindCardPending
+				case toolset.ToolReportContractDrift:
+					pending = "contract_drift"
 				case toolset.ToolWorkspaceDispatch:
 					pending = kindDispatchPending
 				}

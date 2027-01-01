@@ -147,3 +147,71 @@ func TestCandidateSDKMinimumAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestDelegationSDKMinimumAuthority(t *testing.T) {
+	ctx := t.Context()
+	ref := hostapi.IPCCommandMeta{CommandNamespace: "ns", CommandID: "cmd"}
+	q := []string{hostapi.CapBotInspect, hostapi.CapBotBindingManage, hostapi.CapDispatchInspect}
+	detail := slices.Concat(q, []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead, hostapi.CapGoalInspect})
+	exec := slices.Concat(detail, []string{hostapi.CapDispatchExecute, hostapi.CapBotManage, hostapi.CapGoalManage, hostapi.CapGoalAuthorize, hostapi.CapWorkspace, hostapi.CapExecutionIntent})
+	control := slices.Concat(q, []string{hostapi.CapBotManage, hostapi.CapGoalAuthorize, hostapi.CapDispatchControl})
+	holds := []string{hostapi.CapWorkspace, hostapi.CapDaemonDetach, hostapi.CapWorktreesManage, hostapi.CapExecutionRead}
+	parent := []string{hostapi.CapWorkspace, hostapi.CapDaemonDetach, hostapi.CapReceiptsDurable, hostapi.CapExecutionRead, hostapi.CapExecutionIntent, hostapi.CapHubControl, hostapi.CapWP8HubView, hostapi.CapSessionsRead, hostapi.CapSessionsWrite, hostapi.CapExecutionStart}
+	for _, tc := range []struct {
+		method string
+		grants []string
+		call   func(*Client) error
+	}{
+		{"goal.budget.updateV2", []string{hostapi.CapGoalManage, hostapi.CapGoalAuthorize}, func(c *Client) error {
+			_, _, err := c.GoalBudgetUpdateV2(ctx, ref, hostapi.GoalBudgetUpdateRequestV2{BotID: "muse"})
+			return err
+		}},
+		{"bot.delegation.prepare", exec, func(c *Client) error {
+			_, _, err := c.DelegationPrepare(ctx, ref, hostapi.PrepareEnvelopeRequest{BotID: "muse"})
+			return err
+		}},
+		{"bot.delegation.authorize", exec, func(c *Client) error {
+			_, _, err := c.DelegationAuthorize(ctx, ref, hostapi.EnvelopeCAS{BotID: "muse"})
+			return err
+		}},
+		{"bot.delegation.revoke", control, func(c *Client) error {
+			_, _, err := c.DelegationRevoke(ctx, ref, hostapi.EnvelopeCAS{BotID: "muse"})
+			return err
+		}},
+		{"bot.delegation.list", detail, func(c *Client) error {
+			_, err := c.DelegationList(ctx, hostapi.EnvelopeQuery{BotID: "muse"})
+			return err
+		}},
+		{"worktrees.dispatchHolds", holds, func(c *Client) error {
+			_, err := c.WorktreesDispatchHolds(ctx, hostapi.DispatchHoldQuery{Scope: hostapi.Scope{WorkspaceID: "w"}, AttachmentID: "a"})
+			return err
+		}},
+		{"worktrees.resolveDispatchHold", slices.Concat(holds, []string{hostapi.CapReceiptsDurable, hostapi.CapDispatchResolve}), func(c *Client) error {
+			_, _, err := c.WorktreesResolveDispatchHold(ctx, ref, hostapi.DispatchHoldResolution{Scope: hostapi.Scope{WorkspaceID: "w"}, AttachmentID: "a"})
+			return err
+		}},
+		{"hub.respawnDriftedTask", parent, func(c *Client) error {
+			_, _, err := c.HubRespawnDriftedTask(ctx, ref, hostapi.HubRespawnDriftedRequest{Scope: hostapi.Scope{WorkspaceID: "w", SessionID: "parent"}, AttachmentID: "a"})
+			return err
+		}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			tr := &p3cSDKTransport{result: json.RawMessage(`{}`), receipt: &hostapi.CommandReceipt{CommandNamespace: ref.CommandNamespace, CommandID: ref.CommandID, Durability: hostapi.ReceiptDurabilityDurable, Phase: hostapi.PhaseSettled, Outcome: hostapi.OutcomeSucceeded}}
+			c := p3cSDKClient(tr, "1.22", hostapi.TransportDaemon, tc.grants...)
+			if err := tc.call(c); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+				t.Fatalf("1.22: %v", err)
+			}
+			c.handshake.HostAPI = "1.23"
+			for i, grant := range tc.grants {
+				c.handshake.Capabilities[i].Permitted = false
+				if err := tc.call(c); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+					t.Fatalf("without %s: %v", grant, err)
+				}
+				c.handshake.Capabilities[i].Permitted = true
+			}
+			if err := tc.call(c); err != nil || !slices.Equal(tr.calls, []string{tc.method}) {
+				t.Fatalf("minimum grants: calls=%v err=%v", tr.calls, err)
+			}
+		})
+	}
+}

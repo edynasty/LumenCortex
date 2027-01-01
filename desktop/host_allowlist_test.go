@@ -362,6 +362,7 @@ func TestHostDirectAllowlist(t *testing.T) {
 	}
 	for _, method := range []string{
 		"BotSoulGet", "BotChatSend", "NotificationChannelTest", "CommandReceipt", "WorkspaceList",
+		"GoalGetV2", "GoalBudgetGetV2", "GoalBudgetUpdateV2", "DelegationPrepare", "DelegationAuthorize", "DelegationRevoke", "DelegationList",
 		"GoalCreateDelivery", "DispatchMerge", "DispatchMerges", "DispatchCancelMerge", "DispatchResolveMerge",
 	} {
 		if !contains(muse.HostCalls, "(*hostclient.Client)."+method) {
@@ -370,6 +371,7 @@ func TestHostDirectAllowlist(t *testing.T) {
 	}
 
 	for binding, method := range map[string]string{
+		"DispatchHolds": "WorktreesDispatchHolds", "ResolveDispatchHold": "WorktreesResolveDispatchHold", "RespawnDriftedHubTask": "HubRespawnDriftedTask",
 		"VerifyAndApplySessionWorktree": "WorktreesVerifyAndApply",
 		"ResolveWorktreeApply":          "WorktreesResolveApply",
 	} {

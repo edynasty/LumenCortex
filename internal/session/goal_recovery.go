@@ -100,7 +100,7 @@ func (s *Store) goalInspection(ctx context.Context, id string, revision int64, c
 		if g.Revision != revision {
 			return ErrBotConflict
 		}
-		if g.State != "blocked" || g.Reason == "session_fenced" || g.Fence == 0 {
+		if g.State != "blocked" && !(g.AcceptanceVersion == 2 && g.State == "waiting_reconcile") || g.Reason == "session_fenced" || g.Fence == 0 {
 			return ErrInvalidTransition
 		}
 		if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
@@ -129,8 +129,17 @@ func (s *Store) goalInspection(ctx context.Context, id string, revision int64, c
 				g.State, g.Reason = "failed", "owner_abandoned"
 			}
 		}
-		if _, err = c.ExecContext(ctx, `UPDATE goals SET state=?,reason=?,revision=revision+1 WHERE goal_id=?`, g.State, g.Reason, id); err != nil {
+		state := g.State
+		if dispatchWait(state) {
+			state = "paused"
+		}
+		if _, err = c.ExecContext(ctx, `UPDATE goals SET state=?,reason=?,revision=revision+1 WHERE goal_id=?`, state, g.Reason, id); err != nil {
 			return err
+		}
+		if g.AcceptanceVersion == 2 {
+			if err = reduceAfterFact(ctx, c, id, time.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		out, err = readGoal(ctx, c, id)
 		return err

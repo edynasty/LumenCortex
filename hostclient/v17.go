@@ -12,7 +12,10 @@ func (c *Client) requireV17(method string, scope hostapi.Scope, verb string) err
 	if _, err := negotiatedDaemonMethod(c.handshake.HostAPI, method); err != nil {
 		return err
 	}
-	if (method == hostapi.MethodWorktreesVerifyAndApply || method == hostapi.MethodWorktreesResolveApply) && scope.SessionID != "" {
+	if method == hostapi.MethodHubRespawnDriftedTask && scope.SessionID == "" {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "parent session required")
+	}
+	if (method == hostapi.MethodWorktreesDispatchHolds || method == hostapi.MethodWorktreesResolveDispatchHold || method == hostapi.MethodWorktreesVerifyAndApply || method == hostapi.MethodWorktreesResolveApply) && scope.SessionID != "" {
 		return hostapi.NewError(hostapi.CodeInvalidArgument, "checkout application requires workspace scope")
 	}
 	for _, cap := range hostapi.V17RequiredCapabilities(method, scope.SessionID != "", verb) {

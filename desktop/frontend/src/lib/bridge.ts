@@ -116,6 +116,11 @@ import type {
   WorkflowSummary,
   WorktreeApplyResult,
   WorktreeVerifyApplyRequest,
+  DispatchHoldQuery,
+  DispatchHoldResolution,
+  HubRespawnDriftedRequest,
+  DispatchHoldPage,
+  DispatchHoldReceipt,
   WorktreeApplyResolution,
   WorktreesVerifyApplyView,
   WorktreeCleanup,
@@ -227,6 +232,9 @@ export type AppAPI = {
   WorktreeHandoffPlan(sessionId: string): Promise<WorktreeHandoffPlan>;
   ApplySessionWorktree(sessionId: string): Promise<WorktreeApplyResult>;
   VerifyAndApplySessionWorktree(generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest): Promise<WorktreesVerifyApplyView>;
+  DispatchHolds(generation: number, req: DispatchHoldQuery): Promise<DispatchHoldPage>;
+  ResolveDispatchHold(generation: number, ref: RecoveryCommandRef, req: DispatchHoldResolution): Promise<DispatchHoldReceipt>;
+  RespawnDriftedHubTask(generation: number, ref: RecoveryCommandRef, req: HubRespawnDriftedRequest): Promise<HubCommandOutcome>;
   ResolveWorktreeApply(generation: number, ref: RecoveryCommandRef, req: WorktreeApplyResolution): Promise<WorktreesVerifyApplyView>;
   PickContextFiles(): Promise<string[]>;
   PickContextDirectory(): Promise<string[]>;
@@ -523,6 +531,12 @@ export const bridge = {
   applySessionWorktree: (sessionId: string) => api().ApplySessionWorktree(sessionId),
   verifyAndApplySessionWorktree: (generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest) =>
     api().VerifyAndApplySessionWorktree(generation, ref, req),
+  dispatchHolds: (generation: number, req: DispatchHoldQuery) =>
+    api().DispatchHolds(generation, req),
+  resolveDispatchHold: (generation: number, ref: RecoveryCommandRef, req: DispatchHoldResolution) =>
+    api().ResolveDispatchHold(generation, ref, req),
+  respawnDriftedHubTask: (generation: number, ref: RecoveryCommandRef, req: HubRespawnDriftedRequest) =>
+    api().RespawnDriftedHubTask(generation, ref, req),
   resolveWorktreeApply: (generation: number, ref: RecoveryCommandRef, req: WorktreeApplyResolution) =>
     api().ResolveWorktreeApply(generation, ref, req),
   pickContextFiles: () => api().PickContextFiles(),

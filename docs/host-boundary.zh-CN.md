@@ -14,7 +14,13 @@ Slice A 已随 0051 实现。入口为 `goal.createV2`、`goal.getV2`、`goal.bu
 
 实时 `worktree.reconciliation_required` 仅通知刷新，不携带证明。重连后用只读 `worktrees.pendingApply` 找回本主体未决的 namespace、命令 ID、状态、交付 OID 和证明摘要，不重试写操作。原 namespace 必须通过历史连续性验证。
 
-`worktrees.pendingApply`、`worktrees.verifyAndApply` 与 `worktrees.resolveApply` 均要求当前附着、工作树管理和 Git 写权限。逐次确认确切交付 OID、分支与旧 HEAD。遇 `partial` 或 `outcome_unknown` 先检查原检出。核销使用原 namespace、命令 ID、状态、证明摘要及不同的核销命令 ID，不执行 Git、不占用新回执名额。Slices C–E 仍为计划。
+`worktrees.pendingApply`、`worktrees.verifyAndApply` 与 `worktrees.resolveApply` 均要求当前附着、工作树管理和 Git 写权限。逐次确认确切交付 OID、分支与旧 HEAD。遇 `partial` 或 `outcome_unknown` 先检查原检出。核销使用原 namespace、命令 ID、状态、证明摘要及不同的核销命令 ID，不执行 Git、不占用新回执名额。
+
+## 单槽委托（Host 1.23）
+
+`bot.delegation.prepare / list / authorize / revoke` 分别要求 Exec、Detail、Exec、Control。批准前复读修订、摘要、基线和外部路由。活跃信封本身不启动模型；1.23 客户端另用 `goal.authorize` 启动有信封的连续 V2 Goal。暂停期间不准入新单；1.23 客户端显式调用 `goal.resume` 时重验信封，恢复原 Episode。`goal.budget.updateV2` 同时要求 Goal 管理与授权、原签约摘要、精确的新旧上限；冲突后重新读取修订。
+
+`worktrees.dispatchHolds` 要求当前附着、工作区、守护进程分离、执行只读和工作树管理权限。`worktrees.resolveDispatchHold` 额外要求持久回执与派活核销，不要求 Git 写入或执行意图。人工确认进程树已停、检出已清理且外部会话关闭后，才提交列出的 fence 和摘要。`hub.respawnDriftedTask` 除附着命令权限外还要求父会话、Hub 控制与查看、会话读写及启动权限，核对父任务状态版本、原子会话、单元和契约版本。Slices D–E 仍为计划。
 
 `checks` 审批向 Owner 展示 `OrderReceiptV2.baselineStatus` 和 `WorkOrderV2.baselineAcceptance` 完整判定（`green`、`not_green` 或 `unknown`，附 `baseOid`、`checkSetDigest`、`approvalEpoch`）。这些是返回字段，不能由客户端自报。`noBusinessAcceptanceCriterion` 为真时改为明确提示**无业务验收判据**，此时没有基线判定，也没有 Acceptance 证书。
 

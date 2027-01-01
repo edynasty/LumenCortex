@@ -168,10 +168,7 @@ func TestV52DeliveryGuards(t *testing.T) {
 }
 
 func TestV52DeliverySchema(t *testing.T) {
-	set, err := Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
+	set := embeddedUpTo(t, 52)
 	dir := t.TempDir()
 	closeWS(t, open(t, dir, embeddedUpTo(t, 51)))
 	w := open(t, dir, set)

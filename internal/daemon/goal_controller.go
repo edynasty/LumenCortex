@@ -44,7 +44,7 @@ func (d *goalSource) NextDue(ctx context.Context) (time.Time, error) {
 			due = d.poll
 		}
 	}
-	for _, next := range []func(context.Context) (time.Time, error){store.NextCardDue, store.NextRoutineDue, store.NextNotificationDue, store.NextDispatchDue, store.NextMergeDue} {
+	for _, next := range []func(context.Context) (time.Time, error){store.NextCardDue, store.NextRoutineDue, store.NextNotificationDue, store.NextDispatchDue, store.NextMergeDue, store.NextDelegationDue} {
 		at, err := next(ctx)
 		if err != nil {
 			return time.Time{}, err
@@ -183,9 +183,17 @@ func (d *goalSource) DispatchDue(ctx context.Context, at time.Time) error {
 		if err != nil {
 			return store.SettleGoal(context.WithoutCancel(ctx), a.Lease(), "admission_failed")
 		}
-		if extra := dispatchToolsFor(client, orders); len(extra) != 0 {
+		env, err := store.ActiveEnvelope(ctx, g.ID)
+		if err != nil && !errors.Is(err, session.ErrNotFound) {
+			return store.SettleGoal(context.WithoutCancel(ctx), a.Lease(), "delegation_unavailable")
+		}
+		if extra := dispatchToolsFor(client, orders, env); len(extra) != 0 {
 			required = append(required, extra...)
-			ctx = runtime.WithDispatchTools(ctx)
+			if env.ID != "" {
+				ctx = runtime.WithDelegationTools(ctx, slices.Contains(extra, hostapi.CapDispatchControl))
+			} else {
+				ctx = runtime.WithDispatchTools(ctx)
+			}
 		}
 	}
 	guard := b.guardTurn(client, gate.Generation(), required, run, target, time.UnixMilli(a.LeaseMS))

@@ -27,6 +27,11 @@ type SentinelStage struct {
 func PrepareSentinel(tool string, raw json.RawMessage) (*SentinelStage, error) {
 	var prefix string
 	switch tool {
+	case "report_contract_drift":
+		if err := decodeSentinel(raw, &struct{}{}); err != nil {
+			return nil, err
+		}
+		prefix = "drift_"
 	case "show_card":
 		if _, err := parseCard(raw); err != nil {
 			return nil, ErrInvalid
@@ -37,11 +42,14 @@ func PrepareSentinel(tool string, raw json.RawMessage) (*SentinelStage, error) {
 			return nil, ErrInvalid
 		}
 		prefix = "routine_"
-	case "workspace_list", "workspace_dispatch", "workspace_steer", "workspace_cancel":
+	case "workspace_list", "workspace_order_derive", "workspace_dispatch", "workspace_steer", "workspace_cancel":
 		if _, _, err := parseWorkspace(tool, raw); err != nil {
 			return nil, err
 		}
 		prefix = "dispatch_"
+		if tool == "workspace_order_derive" {
+			prefix = "order_"
+		}
 	default:
 		return nil, ErrInvalid
 	}
@@ -187,6 +195,9 @@ func stageSentinel(ctx context.Context, c *sql.Conn, commit ToolCommit) error {
 		return ErrRunAdmission
 	}
 	stage.ExecutionID = x.ExecutionID
+	if stage.Tool == "report_contract_drift" {
+		return stageContractDrift(ctx, c, commit)
+	}
 	var g Goal
 	var turn BotTurn
 	a, err := scanAttempt(c.QueryRowContext(ctx, attemptSQL+`WHERE session_id=? AND run_id=? AND run_epoch=? AND state='running'`, o.SessionID, o.RunID, o.Epoch))
@@ -226,10 +237,19 @@ func stageSentinel(ctx context.Context, c *sql.Conn, commit ToolCommit) error {
 		return stageCard(ctx, c, &stage, o, g, turn)
 	case "propose_routine":
 		return stageProposal(ctx, c, &stage, o, g, turn)
-	case "workspace_list", "workspace_dispatch", "workspace_steer", "workspace_cancel":
+	case "workspace_list", "workspace_order_derive", "workspace_dispatch", "workspace_steer", "workspace_cancel":
 		cmd, _, err := parseWorkspace(stage.Tool, stage.Args)
 		if err != nil {
 			return err
+		}
+		if cmd.Action == "start" {
+			o, err := readDispatchOrder(ctx, c, cmd.OrderID)
+			if err != nil {
+				return err
+			}
+			if o.EnvelopeID != "" {
+				cmd.ContractMinor, cmd.Digest = 23, o.Digest
+			}
 		}
 		return stageWorkspace(ctx, c, g, a, stage, cmd)
 	default:

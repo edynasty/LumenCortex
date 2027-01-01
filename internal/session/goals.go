@@ -35,6 +35,8 @@ type CampaignLimits struct {
 type CampaignBudget struct {
 	Limits                                                          CampaignLimits
 	Attempts, Requests, Tools, ActiveMS, UnknownRequests, UnknownMS int64
+	UnknownTools, UnknownAttempts, MaxExtDispatches, MaxExtWallMS   int64
+	ExtDispatches, ExtWallMS, UnknownExtDispatches, UnknownExtMS    int64
 }
 
 type GoalSpec struct {
@@ -45,7 +47,8 @@ type GoalSpec struct {
 }
 
 type Goal struct {
-	AcceptanceVersion int
+	AcceptanceVersion      int
+	ReconcileEventRevision int64
 	GoalSpec
 	ID, ControlSessionID, Digest, Desired, State, Reason, EpisodeID, ActiveAttempt string
 	Revision, Fence, DueMS, PolicyRevision                                         int64
@@ -112,6 +115,7 @@ func (p GoalSpec) valid(ms int64) bool {
 const goalSQL = `SELECT g.goal_id,g.bot_id,coalesce(g.binding_id,''),g.authority_revision,g.control_session_id,g.mode,g.objective,g.acceptance,g.acceptance_version,g.spec_digest,
  g.revision,g.desired,g.state,g.reason,coalesce(g.episode_id,''),coalesce(g.active_attempt,''),g.fence,coalesce(g.due_ms,0),p.enabled,p.revision,
  b.max_attempts,b.max_requests,b.max_tools,b.max_active_ms,b.deadline_ms,b.attempts,b.requests,b.tools,b.active_ms,b.unknown_requests,b.unknown_ms,
+ b.unknown_tools,b.unknown_attempts,b.max_ext_dispatches,b.max_ext_wall_ms,b.ext_dispatches,b.ext_wall_ms,b.unknown_ext_dispatches,b.unknown_ext_ms,coalesce(g.reconcile_event_revision,0),
  coalesce(t.source,''),coalesce(t.incarnation,''),coalesce(t.event_type,'') FROM goals g JOIN session_goal_policy p ON p.session_id=g.control_session_id
  JOIN campaign_budgets b ON b.goal_id=g.goal_id LEFT JOIN goal_triggers t ON t.goal_id=g.goal_id `
 
@@ -121,7 +125,8 @@ func readGoal(ctx context.Context, q rowQuerier, id string) (Goal, error) {
 	b, l := &g.Budget, &g.Limits
 	err := q.QueryRowContext(ctx, goalSQL+`WHERE g.goal_id=?`, id).Scan(&g.ID, &g.BotID, &g.BindingID, &g.AuthorityRevision, &g.ControlSessionID, &g.Mode, &g.Objective, &a, &g.AcceptanceVersion, &g.Digest,
 		&g.Revision, &g.Desired, &g.State, &g.Reason, &g.EpisodeID, &g.ActiveAttempt, &g.Fence, &g.DueMS, &g.Enabled, &g.PolicyRevision,
-		&l.Attempts, &l.Requests, &l.Tools, &l.ActiveMS, &l.DeadlineMS, &b.Attempts, &b.Requests, &b.Tools, &b.ActiveMS, &b.UnknownRequests, &b.UnknownMS, &g.Source, &g.Incarnation, &g.EventType)
+		&l.Attempts, &l.Requests, &l.Tools, &l.ActiveMS, &l.DeadlineMS, &b.Attempts, &b.Requests, &b.Tools, &b.ActiveMS, &b.UnknownRequests, &b.UnknownMS,
+		&b.UnknownTools, &b.UnknownAttempts, &b.MaxExtDispatches, &b.MaxExtWallMS, &b.ExtDispatches, &b.ExtWallMS, &b.UnknownExtDispatches, &b.UnknownExtMS, &g.ReconcileEventRevision, &g.Source, &g.Incarnation, &g.EventType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
@@ -233,6 +238,34 @@ func (s *Store) controlGoal(ctx context.Context, id string, revision int64, acti
 		}
 		ms := time.Now().UnixMilli()
 		switch action {
+		case "authorize_delegated", "resume_delegated":
+			if g.AcceptanceVersion != 2 || g.Mode != "continuous" {
+				return ErrInvalidTransition
+			}
+			// Paused intent disables dispatch. Only an explicit resume may
+			// inspect its still-current grant before reactivating this episode.
+			if action == "resume_delegated" {
+				if g.Desired != "paused" || g.EpisodeID == "" {
+					return ErrInvalidTransition
+				}
+				action = "resume"
+			} else {
+				if g.Desired != "active" {
+					return ErrInvalidTransition
+				}
+				action = "authorize"
+			}
+			env, err := scanEnvelope(c.QueryRowContext(ctx, `SELECT `+envelopeColumns+currentEnvelopeFrom+` AND e.goal_id=?2`, ms, g.ID))
+			if errors.Is(err, ErrNotFound) {
+				return ErrInvalidTransition
+			}
+			if err != nil {
+				return err
+			}
+			if err = checkEnvelopeOwner(ctx, c, g, &env, ms); err != nil {
+				return err
+			}
+			fallthrough
 		case "authorize", "resume":
 			if action == "authorize" && g.State != "draft" || action == "resume" && g.State != "paused" || !g.Enabled || g.ActiveAttempt != "" {
 				return ErrInvalidTransition

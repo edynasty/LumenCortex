@@ -38,7 +38,19 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.22" {
+		if m.Since == "1.23" {
+			attached := m.Name == hostapi.MethodHubRespawnDriftedTask || m.Name == hostapi.MethodWorktreesDispatchHolds || m.Name == hostapi.MethodWorktreesResolveDispatchHold
+			query := m.Name == hostapi.MethodDelegationList || m.Name == hostapi.MethodWorktreesDispatchHolds
+			want := hostapi.MutationGlobalControl
+			if query {
+				want = hostapi.MutationNone
+			} else if attached {
+				want = hostapi.MutationDurableReceipt
+			}
+			if hostapi.IsBotMethod(m.Name) == attached || hostapi.IsV17Method(m.Name) != attached || spec.Mutation != want || spec.Exposure != hostapi.ExposureIPC || spec.RequiresCommandID == query || query != (m.Kind == hostapi.KindQuery) || m.Idempotent != query {
+				t.Fatalf("1.23 receipt domain: %+v", m)
+			}
+		} else if m.Since == "1.22" {
 			attached := m.Name == hostapi.MethodWorktreesPendingApply || m.Name == hostapi.MethodWorktreesVerifyAndApply || m.Name == hostapi.MethodWorktreesResolveApply
 			query := m.Name == hostapi.MethodDispatchMerges || m.Name == hostapi.MethodWorktreesPendingApply
 			want := hostapi.MutationGlobalControl
@@ -274,7 +286,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if v120Queries != 5 || v120Commands != 7 {
 		t.Fatalf("1.20 Bot methods %d/%d, want 5 queries and 7 global commands", v120Queries, v120Commands)
 	}
-	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1+1+2+12+17+23+18+1+12+9+8 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1+1+2+12+17+23+18+1+12+9+8+8 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {

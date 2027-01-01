@@ -1308,6 +1308,14 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		loop.Snapshots, loop.Evidence, loop.ObserveValidity = nil, nil, nil
 		loop.Checks, loop.Cite, loop.ReviewEvidence, loop.Hooks = nil, nil, nil, nil
 		loop.Tools = privateTools(tools, e.store, opts, start.GoalLease)
+	} else if opts.sessionTask && opts.parentSessionID != "" {
+		relation, err := e.store.ParentRelation(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if c := contractOf(relation); c.Unit != "" && relation.ParentSessionID == opts.parentSessionID {
+			prepared.loop.Tools = contractTools{tools}
+		}
 	}
 	return prepared, nil
 }
@@ -1484,7 +1492,7 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: write, Execution: c.Execution, Edges: c.Edges,
 	}
 	var seq, version int64
-	if c.Sentinel != nil {
+	if c.Sentinel != nil && c.Sentinel.Tool != toolset.ToolReportContractDrift {
 		err = s.guardSentinel(ctx, c.Message.ToolCallID, func(ctx context.Context) error {
 			var commitErr error
 			seq, version, commitErr = s.store.CommitToolResult(ctx, commit)

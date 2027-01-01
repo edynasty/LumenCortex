@@ -20,6 +20,8 @@ func stageWorkspace(ctx context.Context, c *sql.Conn, g Goal, a GoalAttempt, sta
 	switch cmd.Action {
 	case "list":
 		return nil // read-only result, already charged and fenced to this attempt
+	case "derive":
+		return stageDerivedOrder(ctx, c, g, a, stage, cmd, ms)
 	case "start":
 		cmd.DispatchID = stage.ID
 		_, err := startDispatch(ctx, c, cmd, a, stage, ms)
@@ -38,7 +40,13 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 	if err != nil {
 		return empty, err
 	}
-	if (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && (a.ID != "" || cmd.Digest != o.Digest) {
+	if o.SpecVersion == 2 {
+		derived := o.EnvelopeID != ""
+		if cmd.Digest == "" || cmd.Digest != o.Digest || derived && cmd.BindingID != o.BindingID || derived != (a.ID != "") ||
+			derived && cmd.ContractMinor != 23 || !derived && (cmd.ContractMinor != 21 || o.Harness == dispatch.OMP) {
+			return empty, ErrBotConflict
+		}
+	} else if cmd.ContractMinor != 0 {
 		return empty, ErrBotConflict
 	}
 	if o.BotID != cmd.BotID || o.AuthorityRevision != cmd.AuthorityRevision || a.ID != "" && a.GoalID != o.GoalID {
@@ -131,6 +139,28 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 	state, reservation := "queued", "held"
 	if staged {
 		state, reservation = "staged", "conditional"
+		// Surrender unused request/tool slots before the conditional transfer.
+		// This same writer fences subsequent admissions on the original lease.
+		// Transfer only the wall headroom the new job needs; a late stop
+		// outside the narrowed deadline cannot promote the conditional job.
+		n, err := campaignUnits(ctx, c, a, false)
+		if err != nil {
+			return empty, err
+		}
+		if n.unknown != 0 || n.unknownTools != 0 {
+			return empty, ErrGoalBudget
+		}
+		b, err := AvailableBudget(ctx, c, g, r, ms)
+		if err != nil {
+			return empty, err
+		}
+		deadline := a.DeadlineMS - max(0, dispatchUnits(o).ActiveMS-b.Available.ActiveMS)
+		if deadline <= ms || deadline <= a.StartedMS {
+			return empty, ErrGoalBudget
+		}
+		if err := updateOne(ctx, c, `UPDATE goal_attempts SET request_limit=?,tool_limit=?,deadline_ms=? WHERE attempt_id=? AND state='running' AND fence=? AND owner=? AND deadline_ms=?`, []any{n.requests, n.tools, deadline, a.ID, a.Fence, a.Owner, a.DeadlineMS}); err != nil {
+			return empty, err
+		}
 	}
 	if err := updateOne(ctx, c, `INSERT INTO bot_dispatches(dispatch_id,home,order_id,goal_id,episode_id,attempt_id,execution_id,call_ref,grant_id,state,created_ms,deadline_ms)
  SELECT ?,value,?,?,?,?,?,?,?,?,?,? FROM metadata WHERE key=?`, []any{id, o.ID, g.ID, g.EpisodeID, nullString(a.ID), nullString(stage.ExecutionID), nullString(callRef), o.GrantID, state, ms, expiry, DBIncarnationKey}); err != nil {
@@ -140,7 +170,8 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 	if err != nil {
 		return empty, err
 	}
-	if _, err = c.ExecContext(ctx, `INSERT INTO bot_dispatch_reservations(dispatch_id,state,grant_id,episode_id,window_ms,max_requests,max_tools,max_ms,max_verify_ms) VALUES(?,?,?,?,?,?,?,?,?)`, id, reservation, nullString(r.GrantID), g.EpisodeID, window, o.Limits.Requests, o.Limits.Tools, o.Limits.WallMS, o.Limits.VerifyMS); err != nil {
+	u := dispatchUnits(o)
+	if _, err = c.ExecContext(ctx, `INSERT INTO bot_dispatch_reservations(dispatch_id,state,grant_id,episode_id,window_ms,max_requests,max_tools,max_ms,max_verify_ms,max_ext_dispatches,max_ext_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, reservation, nullString(r.GrantID), g.EpisodeID, window, u.Requests, u.Tools, u.ActiveMS, o.Limits.VerifyMS, u.ExtDispatches, u.ExtWallMS); err != nil {
 		return empty, err
 	}
 	if !staged {
@@ -192,19 +223,18 @@ func settleStagedDispatch(ctx context.Context, c *sql.Conn, g Goal, a GoalAttemp
 	reason := "dispatch_handoff_unconfirmed"
 	if clean {
 		r, err := checkDispatchOrder(ctx, c, j.Order, g, ms)
-		var window sql.NullInt64
 		if err == nil {
-			window, err = dispatchCapacity(ctx, c, g, r, j.Order, ms)
+			_, err = dispatchCapacity(ctx, c, g, r, j.Order, ms, j.ID)
 		}
 		switch {
 		case errors.Is(err, ErrGoalBudget):
 			reason = "dispatch_budget"
-		case errors.Is(err, ErrBotAuthority), errors.Is(err, ErrFenced):
+		case errors.Is(err, ErrBotAuthority), errors.Is(err, ErrFenced), errors.Is(err, ErrBotConflict), errors.Is(err, ErrInvalidTransition):
 			reason = "dispatch_revoked"
 		case err != nil:
 			return "", err
 		default:
-			if err := updateOne(ctx, c, `UPDATE bot_dispatch_reservations SET state='held',window_ms=? WHERE dispatch_id=? AND state='conditional'`, []any{window, j.ID}); err != nil {
+			if err := updateOne(ctx, c, `UPDATE bot_dispatch_reservations SET state='held' WHERE dispatch_id=? AND state='conditional'`, []any{j.ID}); err != nil {
 				return "", err
 			}
 			if err := updateOne(ctx, c, `UPDATE bot_dispatches SET state='queued' WHERE dispatch_id=? AND state='staged'`, []any{j.ID}); err != nil {

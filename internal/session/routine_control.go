@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
-	"slices"
+	"reflect"
 	"time"
 )
 
@@ -38,11 +38,9 @@ func authorizeRoutine(ctx context.Context, c *sql.Conn, r Routine, ms int64) err
 
 func (r Routine) matches(g Goal) bool {
 	p := r.goalSpec()
-	a, b := p.Acceptance, g.Acceptance
 	return r.GoalID == g.ID && p.BotID == g.BotID && p.BindingID == g.BindingID && p.AuthorityRevision == g.AuthorityRevision &&
 		p.Mode == g.Mode && p.Source == g.Source && p.Incarnation == g.Incarnation && p.EventType == g.EventType &&
-		p.Limits == g.Limits && p.Objective == g.Objective && a.FinalSHA256 == b.FinalSHA256 && a.Verification == b.Verification &&
-		a.Delivery == b.Delivery && slices.Equal(a.RequiredKeys, b.RequiredKeys)
+		r.effective == g.Budget.limits() && p.Objective == g.Objective && reflect.DeepEqual(p.Acceptance, g.Acceptance)
 }
 
 // An ordinary Goal has no row. Never treat a disabled or missing grant on a
@@ -59,7 +57,7 @@ func admittedRoutine(ctx context.Context, c *sql.Conn, g Goal, ms int64) (Routin
 	}
 	r, err := readRoutine(ctx, c, `WHERE r.goal_id=?`, g.ID)
 	if errors.Is(err, ErrNotFound) && !isRoutineTimer(g) {
-		return Routine{}, nil
+		return Routine{}, verifyManualBudget(ctx, c, g)
 	}
 	if err != nil {
 		return Routine{}, err
@@ -227,7 +225,9 @@ func (s *Store) activateRoutine(ctx context.Context, c *sql.Conn, r *Routine, ms
 		if !r.matches(g) || g.State != "paused" || g.Desired != "paused" || g.ActiveAttempt != "" || g.Reason == "card_invalidated" || g.Budget.Exhausted(ms) != "" {
 			return ErrInvalidTransition
 		}
- 		if err:=waitAvailable(ctx,c,g.ID);err!=nil{return err}
+		if err := waitAvailable(ctx, c, g.ID); err != nil {
+			return err
+		}
 		if !g.Enabled {
 			if r.State != "disabled" {
 				return ErrInvalidTransition

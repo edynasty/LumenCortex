@@ -13,8 +13,8 @@ import (
 // Each bit denotes one Owner-specified criterion, never an observation of
 // activity. Only the current receipt can pass; history is for progress only.
 func goalEvidence(a GoalAcceptance, final string, verified, delivered bool) (int64, bool) {
-	if a.Candidate != nil && a.Delivery {
-		return 0, false // only a durable publication can establish this predicate
+	if a.Candidate != nil {
+		return 0, false // a controller reply is neither a signed Target result nor a publication
 	}
 	var bits, want int64
 	record := func(ok bool) {
@@ -231,11 +231,13 @@ func finishGoal(ctx context.Context, c *sql.Conn, l GoalLease, reason string, re
 	if err := c.QueryRowContext(ctx, `SELECT high_water,stall_count FROM goal_episodes WHERE episode_id=? AND state='active'`, a.EpisodeID).Scan(&high, &stalls); err != nil {
 		return err
 	}
-	if f.bits&^high != 0 {
-		stalls = 0
-		high |= f.bits
-	} else if a.RunID != "" && reason == "" && g.Desired == "active" && f.block == "" {
-		stalls++
+	if g.AcceptanceVersion == 1 {
+		if f.bits&^high != 0 {
+			stalls = 0
+			high |= f.bits
+		} else if a.RunID != "" && reason == "" && g.Desired == "active" && f.block == "" {
+			stalls++
+		}
 	}
 	exhausted := b.Exhausted(ms)
 	var card string
@@ -245,24 +247,82 @@ func finishGoal(ctx context.Context, c *sql.Conn, l GoalLease, reason string, re
 			return err
 		}
 	}
- 	g.Budget=b
- 	handoff,err:=settleStagedDispatch(ctx,c,g,a,reason==""&&g.Desired=="active"&&g.Enabled&&card==""&&f.status=="interrupted"&&f.block=="run_interrupted"&&f.stoppedMS>=a.StartedMS&&f.stoppedMS<a.DeadlineMS,ms)
- 	if err!=nil{return err}
+	// The campaign and Routine rows now contain this Attempt's charge. End
+	// its reservation before promoting the conditional dispatch, in the same
+	// writer transaction. No later admission can spend this Attempt again.
+	if err := updateOne(ctx, c, `UPDATE goal_attempts SET state='settled',settled_ms=? WHERE attempt_id=? AND owner=? AND fence=? AND state<>'settled'`, []any{ms, a.ID, l.Owner, l.Fence}); err != nil {
+		return err
+	}
+	g.Budget = b
+	handoff, err := settleStagedDispatch(ctx, c, g, a, reason == "" && g.Desired == "active" && g.Enabled && card == "" && f.status == "interrupted" && f.block == "run_interrupted" && f.stoppedMS >= a.StartedMS && f.stoppedMS < a.DeadlineMS, ms)
+	if err != nil {
+		return err
+	}
 	state, episode := "blocked", "active"
+	var generation any
+	var projection ReductionFacts
+	if g.AcceptanceVersion == 2 {
+		projection.HighWater, projection.Stalls = high, stalls
+		if err = reconciliationFacts(ctx, c, g, &projection); err != nil {
+			return err
+		}
+		generation = alertValue(ReduceGoal(g, projection, ms))
+	}
 	switch {
 	case g.Desired == "cancelled":
 		state, reason, episode = "cancelled", "cancelled", "cancelled"
-	case reason != "": // external authority, cleanup or admission failure
-	case exhausted == "budget_unknown":
+	case reason != "" && !(g.AcceptanceVersion == 2 && reason == "effect_outcome_unknown" && unresolved && g.Desired == "active"): // external authority, cleanup or admission failure
+	case exhausted == "budget_unknown" && g.AcceptanceVersion == 1:
 		reason = exhausted
 	case card == "awaiting_card":
 		state, reason = "awaiting_card", card
 	case card != "":
 		reason = card
- 	case handoff=="waiting_dispatch":
- 		state,reason=handoff,handoff
- 	case handoff!="" && g.Desired=="active":
- 		reason=handoff
+	case g.AcceptanceVersion == 2 && g.Desired == "active" && g.Enabled:
+		// Only the fenced owner can project its own removal. Asynchronous
+		// facts see the persisted ActiveAttempt and cannot clear it.
+		g.ActiveAttempt = ""
+		projection.Live = handoff == "waiting_dispatch"
+		if projection.Live {
+			projection.BudgetReason = exhausted
+		} else {
+			r, err := admittedRoutine(ctx, c, g, ms)
+			if err != nil && !publicationDenied(err) {
+				return err
+			}
+			if err != nil {
+				projection.StopReason = "routine_revoked"
+			} else {
+				available, err := AvailableBudget(ctx, c, g, r, ms)
+				if err != nil {
+					return err
+				}
+				projection.BudgetReason, projection.NextWindowMS = available.Reason, min(available.NextWindowMS, g.Limits.DeadlineMS)
+				if err = projectContinuation(ctx, c, g, &projection, ms); err != nil {
+					return err
+				}
+			}
+		}
+		switch {
+		case projection.Live, projection.StopReason != "", unresolved, projection.BudgetReason == "budget_unknown":
+		case handoff != "":
+			projection.StopReason = handoff
+		case f.block != "":
+			projection.StopReason = f.block
+		case a.RunID == "" && !recovering:
+			projection.StopReason = "admission_failed"
+		default:
+			projection.SettledDecision = a.RunID != ""
+		}
+		d := ReduceGoal(g, projection, ms)
+		state, reason, high, stalls, generation = d.State, d.Reason, d.HighWater, d.Stalls, alertValue(d)
+		if state == "ready" && reason != "budget_window" {
+			reason = "acceptance_incomplete"
+		}
+	case handoff == "waiting_dispatch":
+		state, reason = handoff, handoff
+	case handoff != "" && g.Desired == "active":
+		reason = handoff
 	case f.block != "" && !(g.Desired == "paused" && f.status == "interrupted" && (f.block == "run_interrupted" || f.block == "run_outcome_missing")):
 		reason = f.block
 	case g.Desired == "paused" || !g.Enabled:
@@ -299,7 +359,7 @@ func finishGoal(ctx context.Context, c *sql.Conn, l GoalLease, reason string, re
 	if _, err := c.ExecContext(ctx, `UPDATE goal_episodes SET high_water=?,stall_count=?,state=? WHERE episode_id=?`, high, stalls, episode, a.EpisodeID); err != nil {
 		return err
 	}
-	if _, err := c.ExecContext(ctx, `UPDATE goal_attempts SET state='settled',reason=?,settled_ms=? WHERE attempt_id=?`, reason, ms, a.ID); err != nil {
+	if _, err := c.ExecContext(ctx, `UPDATE goal_attempts SET reason=? WHERE attempt_id=?`, reason, a.ID); err != nil {
 		return err
 	}
 	if episode == "settled" && g.Mode == "watch" {
@@ -313,14 +373,17 @@ func finishGoal(ctx context.Context, c *sql.Conn, l GoalLease, reason string, re
 	}
 	// Schema 40 already has a non-runnable state without a live reservation.
 	// The durable reason distinguishes a pending decision from an Owner pause.
- 	if state == "awaiting_card" || state == "waiting_dispatch" {
- 		state = "paused"
- 	}
+	if state == "awaiting_card" || dispatchWait(state) {
+		state = "paused"
+	}
 	var due any
 	// A real (persisted) backoff, not a sleep or a provider retry. No worker
 	// or workspace reference is retained between attempts.
 	if state == "ready" {
 		due = min(ms+250, g.Limits.DeadlineMS)
+		if reason == "budget_window" {
+			due = projection.NextWindowMS
+		}
 	}
-	return updateOne(ctx, c, `UPDATE goals SET state=?,reason=?,episode_id=?,due_ms=?,active_attempt=NULL,revision=revision+1,updated_ms=? WHERE goal_id=? AND active_attempt=? AND fence=?`, []any{state, reason, nullString(g.EpisodeID), due, ms, g.ID, a.ID, l.Fence})
+	return updateOne(ctx, c, `UPDATE goals SET state=?,reason=?,episode_id=?,due_ms=?,active_attempt=NULL,reconcile_event_revision=?,revision=revision+1,updated_ms=? WHERE goal_id=? AND active_attempt=? AND fence=?`, []any{state, reason, nullString(g.EpisodeID), due, generation, ms, g.ID, a.ID, l.Fence})
 }

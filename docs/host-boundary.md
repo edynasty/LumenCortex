@@ -16,7 +16,13 @@ Slice A is implemented with schema 0051. Use `goal.createV2`, `goal.getV2`, `goa
 
 A live `worktree.reconciliation_required` invalidation carries no proof. On reconnect, use the read-only `worktrees.pendingApply` to recover your own outstanding namespace, command ID, state, delivery OID and proof digest without repeating the write. The original namespace must pass history verification.
 
-`worktrees.pendingApply`, `worktrees.verifyAndApply` and `worktrees.resolveApply` require the current attachment, worktree management and Git write permissions. Approve the exact delivery OID, branch and old HEAD. On `partial` or `outcome_unknown`, inspect the original checkout. Resolve using the original namespace, command ID, state and proof digest plus a distinct resolution command ID. Resolution never runs Git or consumes a new receipt slot. Slices C–E remain planned.
+`worktrees.pendingApply`, `worktrees.verifyAndApply` and `worktrees.resolveApply` require the current attachment, worktree management and Git write permissions. Approve the exact delivery OID, branch and old HEAD. On `partial` or `outcome_unknown`, inspect the original checkout. Resolve using the original namespace, command ID, state and proof digest plus a distinct resolution command ID. Resolution never runs Git or consumes a new receipt slot.
+
+## Single-slot delegation (Host 1.23)
+
+`bot.delegation.prepare / list / authorize / revoke` use Exec, Detail, Exec and Control respectively. Review the exact revision and digest, including the baseline and external route. A live envelope lets a 1.23 client authorize a continuous V2 Goal with `goal.authorize`; it does not itself start a run. Pausing stops admission. Explicit `goal.resume` at 1.23 revalidates the envelope before resuming the same episode. `goal.budget.updateV2` needs both Goal management and authorization, the signed digest and exact before/after caps. Query the current revision again after a conflict.
+
+`worktrees.dispatchHolds` needs an attached workspace, daemon detach, execution read and worktree management. `worktrees.resolveDispatchHold` additionally needs durable receipts and dispatch resolution, not Git write or execution intent. Verify the stopped tree, clean checkout and closed external session before submitting the listed fence and digest. `hub.respawnDriftedTask` requires the parent session, Hub control/view, session read/write and start authority in addition to the attached command grant. It compares the parent Task State version, child, unit and contract revision. Slices D–E remain planned.
 
 For `checks`, show the Owner `OrderReceiptV2.baselineStatus` and the full `WorkOrderV2.baselineAcceptance` observation (`green`, `not_green`, or `unknown`, with `baseOid`, `checkSetDigest`, `approvalEpoch`). These are response fields, not client assertions. When `noBusinessAcceptanceCriterion` is true, display **no business acceptance criterion** instead: there is no baseline or Acceptance certificate.
 
