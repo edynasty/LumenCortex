@@ -1,10 +1,10 @@
 # ADR-0030: Verifiable Engineering Delivery Kernel, Delegation Envelopes, Orthogonal Scoped Ledgers, and CAS Delivery-Ref Merges (v2.2)
 
-> **Proposed, not implemented.** [简体中文](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md). v2.2 checks and publishes the same immutable commit; applying it to a user checkout requires separate authorization. Controller turns and dispatches draw from one balance. The versioned SQL in §4.2 is a design, not shipped migrations or evidence that a future runtime passes §6.
+> **Accepted / Implemented (Core kernel Slices A–E; Desktop UI deferred to a separate slice).** [简体中文](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md). v2.2 checks and publishes the same immutable commit; applying it to a user checkout requires separate authorization. Controller turns and dispatches draw from one balance. The versioned SQL in §4.2 corresponds to shipped migrations `0051`–`0055` (Host API `1.21`–`1.25`).
 
 ## Metadata
 
-- **Status**: Proposed (v2.2; vertical slices `Slice A`–`Slice E` are **Planned**)
+- **Status**: Accepted / Implemented (v2.2; Core kernel vertical slices `Slice A`–`Slice E` are **Implemented** under SQLite Schema `0051`–`0055` and Host API `1.21`–`1.25`; Desktop UI is deferred to a separate slice)
 - **Date**: 2027-01-01
 - **Owners**: LumenCortex Owner (`tangxingpeng`) and Core maintainers
 - **Verified Codebase Baseline**: `main @ 47c5579918fc5ccce6287f53865acfaf187d2e54` (SQLite Schema `0050`, Host API `1.20`)

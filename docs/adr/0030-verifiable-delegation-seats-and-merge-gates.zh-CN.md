@@ -1,10 +1,10 @@
 # ADR-0030：可验证工程交付内核、委托授权信封、正交作用域账本与 CAS 交付引用合流（v2.2）
 
-> **提议，未实现。** [English](0030-verifiable-delegation-seats-and-merge-gates.md)。v2.2 的决策是：检查和发布都认同一个不可变提交，用户检出另行授权；控制回合与派活只从同一份余额分配。§4.2 是按版本拆开的设计 SQL，既不是已合入迁移，也不是对未来运行时的验证声明。§6 逐片规定上线前必须通过的反例。
+> **已接受并实现（Core 内核切片 A–E；Desktop UI 延后至独立切片）。** [English](0030-verifiable-delegation-seats-and-merge-gates.md)。v2.2 的决策是：检查和发布都认同一个不可变提交，用户检出另行授权；控制回合与派活只从同一份余额分配。§4.2 按版本拆开的 SQL 已对应落地为迁移 `0051`–`0055`（Host API `1.21`–`1.25`）；§6 逐片规定上线前必须通过的反例。
 
 ## 基本信息
 
-- **状态**：Proposed（v2.2；垂直切片 `Slice A`–`Slice E` 均为**计划中**）
+- **状态**：Accepted / Implemented（v2.2；Core 内核垂直切片 `Slice A`–`Slice E` 均已按 SQLite Schema `0051`–`0055` 与 Host API `1.21`–`1.25` **实现**；Desktop UI 延后至独立切片）
 - **日期**：2027-01-01
 - **负责人**：LumenCortex Owner（`tangxingpeng`）与 Core 维护者
 - **核验代码基线**：`main @ 47c5579918fc5ccce6287f53865acfaf187d2e54`（SQLite Schema `0050`，Host API `1.20`）
