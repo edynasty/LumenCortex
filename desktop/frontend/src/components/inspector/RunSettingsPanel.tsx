@@ -28,6 +28,7 @@ export type RunSettingsLabels = Pick<
   | "full"
   | "fullDescription"
   | "maxSteps"
+  | "maxStepsDefault"
   | "subagents"
   | "noSubagents"
   | "active"
@@ -231,10 +232,14 @@ export function RunSettingsPanel({
               className="input"
               type="number"
               min={1}
-              max={200}
+              max={1_000_000}
               aria-label={labels.maxSteps}
-              value={maxSteps}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => onMaxStepsChange(Math.max(1, Number(event.target.value) || 1))}
+              placeholder={labels.maxStepsDefault}
+              value={maxSteps || ""}
+              onChange={({ currentTarget: input }) => {
+                if (input.validity.badInput) return;
+                onMaxStepsChange(input.value === "" ? 0 : Math.min(Number(input.max), Math.max(1, Math.trunc(input.valueAsNumber))));
+              }}
             />
           </label>
         </InspectorSection>

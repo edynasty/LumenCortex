@@ -14,6 +14,7 @@ type Props = {
   events: RuntimeEvent[];
   configKey: string;
   trusting: boolean;
+  verificationBlocked?: boolean;
   labels: AppCopy;
   onTrust: () => void;
 };
@@ -97,7 +98,7 @@ function ArtifactViewer({ artifact, labels, onClose }: { artifact: CheckArtifact
 // ChecksPanel shows the session's configured checks against the workspace's current state, the result
 // history with its logs and diffs, and lets the user accept a check for the current state (design §7,
 // M4.2). Core decides everything: satisfaction, reuse and the completion gate.
-export function ChecksPanel({ sessionId, events, configKey, trusting, labels, onTrust }: Props) {
+export function ChecksPanel({ sessionId, events, configKey, trusting, verificationBlocked, labels, onTrust }: Props) {
   const { info, results, hasMore, artifact, error, accepting, refresh, loadMore, accept, toggleArtifact, closeArtifact } = useChecks({
     sessionId,
     events,
@@ -109,9 +110,20 @@ export function ChecksPanel({ sessionId, events, configKey, trusting, labels, on
   const checks = info?.checks ?? [];
   const head = info?.env.head ?? "";
   const canAccept = checks.some((check) => !check.satisfied && Boolean(check.acceptance?.fingerprint));
+  const trustAction = info?.trustActionAllowed && (
+    <button type="button" className="btn btn-sm btn-secondary" disabled={trusting} onClick={onTrust}>
+      {trusting ? labels.configTrusting : labels.configTrustWorkspace}
+    </button>
+  );
 
   return (
     <>
+      {verificationBlocked && (
+        <InspectorSection title={labels.sessionVerification}>
+          <p className="tp-pane-muted" role="status">{trustAction ? labels.verificationTrustRequired : labels.hostErrors.WORKSPACE_UNTRUSTED}</p>
+          {trustAction}
+        </InspectorSection>
+      )}
       <InspectorSection
         title={labels.checks}
         action={
@@ -134,7 +146,7 @@ export function ChecksPanel({ sessionId, events, configKey, trusting, labels, on
         {info?.warningCodes?.includes("untrusted_override") && (
           <div className="config-warnings" role="status" aria-label={labels.configWarningsTitle}>
             <p>{labels.checksUntrusted}</p>
-            {info.trustActionAllowed && <button type="button" className="btn btn-sm btn-secondary" disabled={trusting} onClick={onTrust}>{trusting ? labels.configTrusting : labels.configTrustWorkspace}</button>}
+            {!verificationBlocked && trustAction}
           </div>
         )}
 

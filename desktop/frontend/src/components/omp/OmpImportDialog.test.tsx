@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { ImportPreview, ImportSessionSummary, ImportSource, PluginInfo } from "../../types";
 import { OmpImportDialog } from "./OmpImportDialog";
+import { importCopy } from "./import-copy";
 
 const mocks = vi.hoisted(() => ({
   importSources: vi.fn(),
@@ -131,6 +132,62 @@ describe("OmpImportDialog", () => {
 
     await user.type(screen.getByRole("textbox", { name: labels.ompImportSearch }), "parser");
     await waitFor(() => expect(mocks.importSessions).toHaveBeenLastCalledWith("omp", { all: true, query: "parser", limit: 100 }));
+  });
+
+  it("does not scan or grant trust until requested, and waits for confirmed access after a failed grant", async () => {
+    const user = userEvent.setup();
+    const onTrust = vi.fn().mockResolvedValueOnce("PRECONDITION_FAILED: /private/config").mockResolvedValue("");
+    const props = { open: true, labels: copy["zh-CN"], locale: "zh-CN" as const, workspace: "/work", onTrust, onImported: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(<OmpImportDialog {...props} trusted={false} />);
+    expect(screen.getByText(importCopy["zh-CN"].trustRequired)).toBeVisible();
+    expect(onTrust).not.toHaveBeenCalled();
+    const trust = screen.getByRole("button", { name: props.labels.mcpTrustWorkspace });
+    await user.click(trust);
+    expect(await screen.findByRole("alert")).toHaveTextContent(importCopy["zh-CN"].trustFailed);
+    expect(document.body).not.toHaveTextContent("/private/config");
+    await user.click(trust);
+    expect(onTrust).toHaveBeenCalledTimes(2);
+    expect(mocks.importSources).not.toHaveBeenCalled();
+    rerender(<OmpImportDialog {...props} trusted />);
+    expect(await screen.findByRole("button", { name: /Fix the parser bug/ })).toBeVisible();
+    expect(mocks.importSession).not.toHaveBeenCalled();
+  });
+
+  it("stops the remaining sources on a workspace refusal, drops late rows, then scans afresh", async () => {
+    const sources = ["omp", "codex", "claude", "agy", "opencode"].map((id) => ({ ...omp, id, name: id }));
+    const late = Promise.withResolvers<ImportSessionSummary[]>();
+    mocks.importSources.mockResolvedValue(sources);
+    mocks.importSessions.mockRejectedValueOnce(new Error("WORKSPACE_UNTRUSTED: /private/root")).mockReturnValue(late.promise);
+    const onTrust = vi.fn().mockResolvedValue("");
+    render(<OmpImportDialog open labels={labels} locale="en" workspace="/work" trusted onTrust={onTrust} onClose={vi.fn()} onImported={vi.fn()} />);
+    const trust = await screen.findByRole("button", { name: labels.mcpTrustWorkspace });
+    expect(onTrust).not.toHaveBeenCalled();
+    await act(async () => late.resolve([session]));
+    expect(mocks.importSessions).toHaveBeenCalledTimes(3);
+    expect(document.body).not.toHaveTextContent(/WORKSPACE_UNTRUSTED|private\/root|Fix the parser bug/);
+    mocks.importSessions.mockResolvedValue([]);
+    await userEvent.click(trust);
+    expect(await screen.findByText(labels.ompImportEmpty)).toBeVisible();
+    expect(mocks.importSources).toHaveBeenCalledTimes(2);
+    expect(mocks.importSessions).toHaveBeenCalledTimes(8);
+  });
+
+  it.each(["preview", "commit"])("drops the %s proof on trust loss and never replays an import", async (phase) => {
+    const refusal = "WORKSPACE_UNTRUSTED: secret detail";
+    if (phase === "preview") mocks.previewImport.mockRejectedValueOnce(refusal);
+    else mocks.importSession.mockRejectedValueOnce(refusal);
+    mocks.previewImport.mockResolvedValue(preview());
+    const { onImported } = renderDialog();
+    await userEvent.click(await screen.findByRole("button", { name: /Fix the parser bug/ }));
+    if (phase === "commit") await userEvent.click(screen.getByRole("button", { name: labels.ompImportAction }));
+    expect(await screen.findByText(labels.hostErrors.WORKSPACE_UNTRUSTED)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/secret detail|Fix the parser bug|off-by-one/);
+    await userEvent.click(screen.getByRole("button", { name: labels.retry }));
+    await screen.findByRole("button", { name: /Fix the parser bug/ });
+    expect(screen.getByRole("button", { name: labels.ompImportAction })).toBeDisabled();
+    expect(mocks.previewImport).toHaveBeenCalledTimes(1);
+    expect(mocks.importSession).toHaveBeenCalledTimes(phase === "commit" ? 1 : 0);
+    expect(onImported).not.toHaveBeenCalled();
   });
 
   it("shows Core's list failure inline", async () => {

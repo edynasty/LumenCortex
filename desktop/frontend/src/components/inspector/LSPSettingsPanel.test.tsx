@@ -11,7 +11,7 @@ const server = (language: string, extra: Partial<LSPServerStatus> = {}): LSPServ
   language, name: `${language}-ls`, command: `${language}-ls`, root: "/repo", state: "stopped", ...extra,
 });
 
-const panel = (status: ComponentProps<typeof LSPSettingsPanel>["status"]) => render(
+const panel = (status: ComponentProps<typeof LSPSettingsPanel>["status"], overrides: Partial<ComponentProps<typeof LSPSettingsPanel>> = {}) => render(
   <LSPSettingsPanel
     command="gopls"
     args=""
@@ -29,6 +29,7 @@ const panel = (status: ComponentProps<typeof LSPSettingsPanel>["status"]) => ren
     onRefreshDiagnostics={() => undefined}
     onStart={() => undefined}
     onStop={() => undefined}
+    {...overrides}
   />,
 );
 
@@ -90,6 +91,14 @@ describe("LSPSettingsPanel", () => {
     panel({ error: "Error: session not found", servers: [] });
     expect(screen.getByText("Error: session not found")).toBeTruthy();
     expect(screen.queryByText(labels.lspNoServers)).toBeNull();
+  });
+
+  it.each(["", "published"] as const)("D-03: empty %s diagnostics are not evidence of a clean file", (state) => {
+    const { container } = panel({ error: "", servers: [server("go", { state: "idle" })] }, {
+      diagnosticPath: "main.go", diagnostics: [], diagnosticsState: state,
+    });
+    expect(container.querySelector('[data-lsp-state="clean"]')).toBeNull();
+    expect(screen.queryByText(labels.lspNoDiagnostics)).toBeNull();
   });
 
   it("distinguishes not-running, not-published, stale, and clean diagnostic states", () => {

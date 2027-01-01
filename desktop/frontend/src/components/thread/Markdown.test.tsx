@@ -55,6 +55,40 @@ describe("Markdown (CP-F02)", () => {
     expect(container.textContent).toContain("run");
   });
 
+  it("keeps a long live paragraph plain except for the tail, preserving overlapping nodes as it slides", () => {
+    const text = `${"中".repeat(7999)}尾`;
+    const { container, rerender } = render(<Markdown text={text} writing />);
+    const before = [...container.querySelectorAll(".word-in")];
+    expect(before.length).toBeGreaterThan(1);
+    expect(before.length).toBeLessThanOrEqual(128);
+    expect(container.querySelector("p")?.firstChild?.nodeValue).toBe(text.slice(0, -before.length));
+    expect(container.textContent).toBe(text);
+    rerender(<Markdown text={`${text}新`} writing />);
+    const after = [...container.querySelectorAll(".word-in")];
+    expect(after).toHaveLength(before.length);
+    expect(after.at(-2)).toBe(before.at(-1));
+    expect(after.at(-1)?.textContent).toBe("新");
+    expect(before).not.toContain(after.at(-1));
+    expect(before[0].isConnected).toBe(false);
+    rerender(<Markdown text={`${text}新`} />);
+    expect(container.querySelector(".word-in")).toBeNull();
+    expect(container.textContent).toBe(`${text}新`);
+  });
+
+  it("shares the fade window across styled runs without changing entities, punctuation or Unicode", () => {
+    const prefix = "中文，".repeat(100);
+    const strong = "强调".repeat(80);
+    const text = `${prefix}**${strong}**，读 [文档](https://example.com) &amp; \`x < y\`，e\u0301 和 👩‍💻。`;
+    const { container } = render(<Markdown text={text} writing />);
+    expect(container.textContent).toBe(`${prefix}${strong}，读 文档 & x < y，e\u0301 和 👩‍💻。`);
+    expect(container.querySelector("strong")?.textContent).toBe(strong);
+    expect(container.querySelector("strong .word-in")).not.toBeNull();
+    expect(container.querySelector("a")?.textContent).toBe("文档");
+    expect(container.querySelector("code")?.textContent).toBe("x < y");
+    expect(container.querySelectorAll(".word-in").length).toBeLessThanOrEqual(128);
+    expect(container.querySelector("p")?.firstChild?.nodeValue).toBe(prefix);
+  });
+
   it("opens an http(s) link in the system browser instead of navigating the window", async () => {
     const open = vi.fn();
     (window as unknown as { runtime: unknown }).runtime = { BrowserOpenURL: open };

@@ -44,6 +44,8 @@ describe("usage", () => {
     ];
     expect(usageFromEvents(events, "s1")).toEqual({ requests: 5, tokens: 18_200, estimatedTokens: 300 });
     expect(usageFromEvents([], "s1")).toBeUndefined();
+    expect(usageFromEvents([...events, event("run.started")], "s1")).toBeUndefined();
+    expect(currentTool([event("tool.start", { name: "read_thread" }), event("run.started")], "s1")).toBeUndefined();
   });
 
   it("reads the session's own spend from the Hub view, and nothing for an empty one", () => {

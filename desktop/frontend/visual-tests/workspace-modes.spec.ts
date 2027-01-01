@@ -143,7 +143,7 @@ test("a switch updates only the visible thread and its reply stream, leaving run
   await expect(runningTab).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+w");
   await expect(runningTab).toHaveCount(0);
-  const read = /^(Get|List|Read|Recent|Query|Search|Inspect|Describe|Watch)/;
+  const read = /^(Get|List|Read|Recent|Query|Search|Inspect|Describe|Watch)|^HarnessCatalog$/;
   expect((await quiet()).filter((name) => name !== "ShowThread" && !read.test(name)), "Closing a running tab changes only its visibility and reads").toEqual([]);
   await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
 });
@@ -294,7 +294,7 @@ test("Explorer: a click previews a file, another click replaces it, a double-cli
   await expect(page.getByRole("navigation", { name: "internal/backend/runtime.go" })).toBeVisible();
   await expect(code.locator(".view-line", { hasText: /^package\s+backend$/ })).toBeVisible();
   // TextMate tokens, not one colour: the grammar and theme extensions registered.
-  expect(await code.locator(".view-line span span[class^='mtk']").evaluateAll((spans) => new Set(spans.map((span) => span.className.split(" ")[0])).size)).toBeGreaterThan(3);
+  await expect.poll(() => code.locator(".view-line span span[class^='mtk']").evaluateAll((spans) => new Set(spans.map((span) => span.className.split(" ")[0])).size)).toBeGreaterThan(3);
 
   await tree.getByRole("treeitem", { name: "frontend", exact: true }).click();
   await tree.getByRole("treeitem", { name: "src", exact: true }).click();

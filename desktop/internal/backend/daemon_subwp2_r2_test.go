@@ -254,7 +254,7 @@ func TestDaemonGrantPreservationOnACustomInstance(t *testing.T) {
 	if c.Capability(hostapi.CapSessionsToolOutputsRead).Permitted || !c.Capability(hostapi.CapBotInspect).Permitted || c.Capability(hostapi.CapDispatchExecute).Permitted {
 		t.Fatal("connecting replaced explicit grants")
 	}
-	if rec := f.r.daemon.loadRecord(); rec.ClientID != clientID {
+	if rec, err := f.r.daemon.readRecord(); err != nil || rec.ClientID != clientID {
 		t.Fatal("existing client replaced")
 	}
 }

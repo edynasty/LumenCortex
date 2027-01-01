@@ -36,6 +36,93 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear
 
 const main = { chatId: "main", revision: 1, title: "Main", archived: false };
 
+function chatViewport() {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  // jsdom has no layout. Each message is taller than the viewport so a stale
+  // scroll position cannot look pinned after another message arrives.
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(100);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.childElementCount * 160;
+  });
+  return (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+const messages = (count: number, first = 1) => Array.from({ length: count }, (_, i) => ({ seq: first + i, role: "assistant", text: `Message ${first + i}` }));
+const bottom = (log: HTMLElement) => log.scrollHeight - log.clientHeight;
+
+it("follows Muse polls only within 24px of the previous bottom and resumes when re-pinned", async () => {
+  const tick = chatViewport();
+  let count = 3;
+  mount(q => {
+    if (q.operation === "BotChatHistory") return Promise.resolve({ data: { chat: main, messages: messages(count) } });
+  });
+  await tick(0);
+  const log = screen.getByRole("log", { name: t.main });
+  const append = async () => {
+    count++;
+    await tick(3000);
+    expect(log).toHaveTextContent(`Message ${count}`);
+  };
+  expect(log.scrollTop).toBeGreaterThanOrEqual(bottom(log));
+  await append();
+  expect(log.scrollTop).toBeGreaterThanOrEqual(bottom(log));
+
+  const reading = bottom(log) - 25;
+  fireEvent.scroll(log, { target: { scrollTop: reading } });
+  await append();
+  expect(log.scrollTop).toBe(reading);
+  fireEvent.scroll(log, { target: { scrollTop: bottom(log) - 24 } });
+  await append();
+  expect(log.scrollTop).toBeGreaterThanOrEqual(bottom(log));
+});
+
+it("starts history at the top, preserves its reading position and follows delayed latest, chat and Bot loads", async () => {
+  const tick = chatViewport();
+  const side = { ...main, chatId: "side", title: "Research" };
+  const other = { ...bot, botId: "other", displayName: "Other" };
+  let pending = Promise.withResolvers<MuseResponse>();
+  mount(q => {
+    if (q.operation === "BotList") return Promise.resolve({ data: { bots: [bot, other] } });
+    if (q.operation === "BotChatList") return Promise.resolve({ data: { busy: false, chats: [main, side] } });
+    if (q.operation === "BotChatHistory") return pending.promise;
+  });
+  const load = async (chat = main, older = false, count = 3) => {
+    const response = pending;
+    pending = Promise.withResolvers<MuseResponse>();
+    await act(async () => { response.resolve({ data: { chat, messages: messages(count, older ? 1 : 10), next: older ? undefined : 10 } }); });
+    return screen.getByRole("log", { name: chat === main ? t.main : chat.title });
+  };
+  await tick(0);
+  const first = await load();
+  fireEvent.scroll(first, { target: { scrollTop: 50 } });
+  fireEvent.click(screen.getByRole("button", { name: t.older }));
+  expect(screen.queryByRole("log")).toBeNull();
+  const older = await load(main, true);
+  expect(older.scrollTop).toBe(0);
+  fireEvent.scroll(older, { target: { scrollTop: 120 } });
+  await tick(3000);
+  const refreshed = await load(main, true, 4);
+  expect(refreshed).toHaveTextContent("Message 4");
+  expect(refreshed.scrollTop).toBe(120);
+
+  fireEvent.click(screen.getByRole("button", { name: t.latest }));
+  expect(screen.queryByRole("log")).toBeNull();
+  const latest = await load();
+  expect(latest.scrollTop).toBeGreaterThanOrEqual(bottom(latest));
+  fireEvent.scroll(latest, { target: { scrollTop: 50 } });
+  fireEvent.change(screen.getByRole("combobox", { name: t.talk }), { target: { value: side.chatId } });
+  expect(screen.queryByRole("log")).toBeNull();
+  const research = await load(side);
+  expect(research.scrollTop).toBeGreaterThanOrEqual(bottom(research));
+  fireEvent.scroll(research, { target: { scrollTop: 50 } });
+  fireEvent.change(screen.getByRole("combobox", { name: t.bot }), { target: { value: other.botId } });
+  await tick(0);
+  expect(screen.queryByRole("log")).toBeNull();
+  const switched = await load();
+  expect(switched.scrollTop).toBeGreaterThanOrEqual(bottom(switched));
+});
+
 it("keeps a blocked side chat available only for archiving and private deletion", async () => {
   let side = { ...main, chatId: "side", bindingId: "bound", bindingState: "blocked", title: "Private project" };
   let deleted = false;

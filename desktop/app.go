@@ -325,8 +325,8 @@ func (a *App) GetEffectivePrompt(req backend.EffectivePromptRequest) (backend.Ef
 	return a.backend.EffectivePrompt(ctx, req)
 }
 
-func (a *App) TrustWorkspace(globalDigest string) (backend.ConfigState, error) {
-	return a.backend.TrustWorkspace(globalDigest)
+func (a *App) TrustWorkspace(globalDigest string, generation uint64) (backend.ConfigState, error) {
+	return a.backend.TrustWorkspace(globalDigest, generation)
 }
 
 func (a *App) SaveConcurrency(globalDigest string, limits backend.AgentConcurrency) (backend.ConfigState, error) {

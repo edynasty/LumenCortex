@@ -17,7 +17,8 @@ export function buildAgentConfig(
     modelRef,
     effort,
     policy,
-    maxSteps,
+    // Zero means no Desktop override. Core can still apply an explicit model profile limit.
+    ...(maxSteps !== 0 && { maxSteps }),
     maxToolCallsPerStep: 8,
     delegation,
     agent,

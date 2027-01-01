@@ -76,8 +76,13 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
+  const typedTimer = useRef<number>();
+  const needle = query.trim();
 
   const run = (text: string, path: string) => {
+    // An explicit search uses the same query as the pending typed search, so don't send both.
+    window.clearTimeout(typedTimer.current);
+    typedTimer.current = undefined;
     const request = ++latest.current;
     const wanted = text.trim();
     if (!wanted) {
@@ -119,10 +124,14 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
   }, [scope]);
   // As you type: after a pause, once there is enough to look for. A new project clears the results.
   useEffect(() => {
-    if (query.trim().length < MIN_TYPED) return;
-    const timer = window.setTimeout(() => runRef.current(query, scope), TYPE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [query, scope, endpoint]);
+    if (needle.length < MIN_TYPED) return;
+    const timer = window.setTimeout(() => runRef.current(needle, scope), TYPE_DELAY_MS);
+    typedTimer.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (typedTimer.current === timer) typedTimer.current = undefined;
+    };
+  }, [needle, scope, endpoint]);
   useEffect(() => {
     latest.current += 1;
     setResult(null);
@@ -140,8 +149,9 @@ export function SearchView({ workspace, endpoint, labels, focusRequest, scope, o
 
   const change = (text: string) => {
     setQuery(text);
-    // Nothing left to look for: the results of an earlier query and any answer on its way go too.
-    if (!text.trim()) run("", scope);
+    // Results belong to the normalized query, not to whatever text replaces it. Drop the old
+    // answer and pending read immediately, including when the new query is shorter than MIN_TYPED.
+    if (text.trim() !== needle) run("", scope);
   };
   const clear = () => {
     change("");

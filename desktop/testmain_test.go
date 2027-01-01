@@ -86,7 +86,7 @@ func trust(t testing.TB, app *App) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.TrustWorkspace(state.GlobalDigest); err != nil {
+	if _, err := app.TrustWorkspace(state.GlobalDigest, app.backend.Generation()); err != nil {
 		t.Fatal(err)
 	}
 }

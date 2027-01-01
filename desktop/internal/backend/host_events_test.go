@@ -413,8 +413,19 @@ func TestDesktopKnowsExactReviewedEventTypes(t *testing.T) {
 			t.Errorf("reviewed %q: %v, want apply", eventType, got)
 		}
 	}
+	// A read_thread receipt must not cut off the rest of the page, including the terminal events.
+	for _, outcome := range []string{"context.retrieval.completed", "context.retrieval.failed"} {
+		tracker := hostclient.NewTracker(desktopKnowsEvent)
+		for _, typ := range []string{"tool.start", "context.retrieval.started", outcome, "attention.updated", "tool.end", "session.interrupted", "run.stopped"} {
+			ev := durable(typ)
+			if got := tracker.ObserveHistory(ev); got != hostclient.ActionApply {
+				t.Fatalf("read_thread (%s): %s returned %v, want apply", outcome, typ, got)
+			}
+			tracker.MarkApplied(ev)
+		}
+	}
 	// A sibling of known types in known families, and a run-time-named type of an open set.
-	for _, eventType := range []string{"session.frobnicated", "run.paused", "task_state.forked", "hook.BeforeToolCall", "debug.breakpoint"} {
+	for _, eventType := range []string{"context.retrieval.frobnicated", "session.frobnicated", "run.paused", "task_state.forked", "hook.BeforeToolCall", "debug.breakpoint"} {
 		if desktopKnowsEvent(eventType) {
 			t.Errorf("unreviewed %q counts as known", eventType)
 		}

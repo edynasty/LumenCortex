@@ -1,11 +1,12 @@
 import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetContextGraphStore, setContextGraphOwner } from "../../lib/context-graph-store";
 import { copy } from "../../lib/i18n/app-copy";
 import type { SessionContextWindow, SessionVerification } from "../../types";
-import { ContextWindowSection, VerificationSection } from "./SessionAuthoritySections";
+import { ContextWindow, ContextWindowSection, VerificationSection } from "./SessionAuthoritySections";
 
-const bridge = vi.hoisted(() => ({ sessionContextWindow: vi.fn(), verification: vi.fn() }));
+const bridge = vi.hoisted(() => ({ sessionContextWindow: vi.fn(), verification: vi.fn(), eventsHistory: vi.fn() }));
 vi.mock("../../lib/bridge", () => ({ bridge }));
 
 const labels = copy.en;
@@ -30,6 +31,7 @@ const verification: SessionVerification = {
 
 beforeEach(() => {
   bridge.sessionContextWindow.mockReset();
+  bridge.eventsHistory.mockResolvedValue({ events: [], hasMore: false });
   bridge.verification.mockReset();
   resetContextGraphStore();
 });
@@ -39,12 +41,41 @@ describe("answered request context window", () => {
     bridge.sessionContextWindow.mockResolvedValueOnce(windowView);
     const { container } = render(<ContextWindowSection {...props} />);
     expect(await screen.findByText("50% of the usable window occupied · Exact")).toBeVisible();
-    expect(screen.getByText("50 / 100 tokens (used / usable)")).toBeVisible();
+    expect(screen.getByText("Used / usable limit").parentElement).toHaveTextContent("50 / 100");
+    expect(screen.getByText("Unused").parentElement).toHaveTextContent("50");
+    expect(screen.getByText("History").parentElement).toHaveTextContent("60%");
     expect(Array.from(container.querySelectorAll<HTMLElement>(".ctx-window-track span"), (segment) => segment.style.width))
       .toEqual(["5%", "15%", "0%", "30%"]);
     for (const [kind, tokens] of [["System", 5], ["State", 15], ["Tools", 0], ["History", 30]]) {
       expect(screen.getByText(kind).parentElement).toHaveTextContent(`${tokens} · Exact`);
     }
+  });
+
+  it("separates last request cache coverage from used capacity and recorded compaction", () => {
+    render(<ContextWindow expanded labels={labels} window={{ ...windowView, droppedGroups: "5", lastCompaction: { sequence: "30" } }}
+      receipt={{ ordinal: 2, at: windowView.capturedAt, hit: .93, input: 1000, cached: 930 }} />);
+    expect(screen.getByText("Last cache read").parentElement).toHaveTextContent("93%930 / 1,000");
+    expect(screen.getByText("Omitted message groups").parentElement).toHaveTextContent("5");
+    expect(screen.getByText("Last compaction").parentElement).toHaveTextContent("#30");
+  });
+
+  it("refreshes a pinned window and its receipt together, withholding a stale same-step cache rate", async () => {
+    const receipt = (ordinal: number, tokens: number, minute: string) => ({ events: [
+      { id: `e${ordinal}`, sessionId: "s1", at: `2026-12-18T10:${minute}:00Z`, type: "llm.complete", data: {
+        step: 1, sessionRequests: ordinal, usage: { promptTokens: 100, inputUsage: { completeInputs: 1, cacheRead: { known: 1, tokens } } },
+      } }, { id: `c${ordinal}`, sessionId: "s1", at: `2026-12-18T10:${minute}:02Z`, type: "checkpoint.saved" },
+    ], hasMore: false });
+    bridge.eventsHistory.mockResolvedValueOnce(receipt(1, 70, "00")).mockResolvedValueOnce(receipt(1, 70, "00"))
+      .mockResolvedValueOnce(receipt(2, 93, "01"));
+    bridge.sessionContextWindow.mockResolvedValueOnce({ ...windowView, step: "1", answeredAt: "2026-12-18T10:00:01Z" })
+      .mockResolvedValue({ ...windowView, step: "1", answeredAt: "2026-12-18T10:01:01Z" });
+    render(<ContextWindowSection {...props} />);
+    expect(await screen.findByText("70%")).toBeVisible();
+    const refresh = screen.getByRole("button", { name: labels.runtimeRefresh });
+    await userEvent.click(refresh);
+    expect(screen.queryByText("Last cache read")).toBeNull();
+    await userEvent.click(refresh);
+    expect(await screen.findByText("93%")).toBeVisible();
   });
 
   it("does not derive occupancy from a prior window or fill unknown token counts with zeros", async () => {

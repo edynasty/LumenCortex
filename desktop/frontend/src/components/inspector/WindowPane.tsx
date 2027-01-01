@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { Health, RuntimeEvent, SessionCheckpoint } from "../../types";
 import { ContextInspector } from "./ContextInspector";
@@ -21,16 +22,19 @@ type Props = {
   checkpoints: SessionCheckpoint[];
   labels: AppCopy;
   configKey: string;
+  trustNotice?: ReactNode;
 };
 
 // The Context pane keeps request occupancy separate from host working memory on the Run page.
-export function WindowPane({ sessionId, running, events, checkpoints, labels, configKey }: Props) {
+export function WindowPane({ sessionId, running, events, checkpoints, labels, configKey, trustNotice }: Props) {
   const recent = checkpoints.slice(-CHECKPOINTS_SHOWN).reverse();
   return (
     <div className="tp-pane">
       <TaskStatePanel pane="window" sessionId={sessionId} running={running} events={events} labels={labels} />
-      <ContextWindowSection sessionId={sessionId} events={events} labels={labels} configKey={configKey} />
-      <ContextInspector sessionId={sessionId} events={events} labels={labels} configKey={configKey} />
+      {trustNotice ?? <>
+        <ContextWindowSection sessionId={sessionId} events={events} labels={labels} configKey={configKey} />
+        <ContextInspector sessionId={sessionId} events={events} labels={labels} configKey={configKey} />
+      </>}
 
       <InspectorSection
         title={labels.inspectorCheckpoints}

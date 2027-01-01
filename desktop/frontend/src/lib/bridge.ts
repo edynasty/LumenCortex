@@ -229,7 +229,7 @@ export type AppAPI = {
   DiscoverProviderModels(scope: ProviderCatalogScope, providerId: string): Promise<ProviderModelsResult>;
   TestProviderConnection(scope: ProviderCatalogScope, providerId: string, draftApiKey: string): Promise<ProviderConnectionResult>;
   GetConfigState(): Promise<ConfigState>;
-  TrustWorkspace(globalDigest: string): Promise<ConfigState>;
+  TrustWorkspace(globalDigest: string, generation: number): Promise<ConfigState>;
   SaveConcurrency(globalDigest: string, limits: AgentConcurrency): Promise<ConfigState>;
   GetProviderCatalogScope(scope: ProviderCatalogScope): Promise<ProviderCatalogDocument>;
   GetReasoningFormats(pkg: string): Promise<string[]>;
@@ -523,7 +523,7 @@ export const bridge = {
   testProviderConnection: (scope: ProviderCatalogScope, providerId: string, draftApiKey: string) =>
     api().TestProviderConnection(scope, providerId, draftApiKey),
   configState: () => api().GetConfigState(),
-  trustWorkspace: (globalDigest: string) => api().TrustWorkspace(globalDigest),
+  trustWorkspace: (globalDigest: string, generation: number) => api().TrustWorkspace(globalDigest, generation),
   saveConcurrency: (globalDigest: string, limits: AgentConcurrency) => api().SaveConcurrency(globalDigest, limits),
   providerCatalogScope: (scope: ProviderCatalogScope) => api().GetProviderCatalogScope(scope),
   // Core owns the reasoning vocabulary: the model form's format options and effort levels come from

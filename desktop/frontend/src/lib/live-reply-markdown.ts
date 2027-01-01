@@ -220,16 +220,21 @@ export function growBlocks(previous: GrowingBlocks, text: string): GrowingBlocks
   const base = text.startsWith(previous.prefix) ? previous : NO_BLOCKS;
   const rest = text.slice(base.end);
   const tokens = lexMarkdown(healMarkdown(rest));
+  // A block can close only if some non-space token follows it. Locate that boundary
+  // once instead of copying a fresh token suffix for every potentially closed block.
+  let lastNonSpace = tokens.length - 1;
+  while (lastNonSpace >= 0 && tokens[lastNonSpace].type === "space") lastNonSpace -= 1;
   let at = 0;
   let closedCount = 0;
   let closedAt = 0;
-  for (let index = 0; index < tokens.length - 1; index += 1) {
+  for (let index = 0; index < lastNonSpace; index += 1) {
     const token = tokens[index];
     const end = sourceEnd(rest, at, token.raw);
     if (end < 0) break;
     at = end;
     if (token.type === "space" || !separate(token, tokens[index + 1])) continue;
-    if (tokens.slice(index + 1).some((later) => later.type !== "space")) { closedCount = index + 1; closedAt = at; }
+    closedCount = index + 1;
+    closedAt = at;
   }
   if (!closedCount) return { ...base, tail: visibleBlocks(tokens) };
   return {

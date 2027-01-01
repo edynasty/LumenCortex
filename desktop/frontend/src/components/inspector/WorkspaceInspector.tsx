@@ -8,10 +8,12 @@ import type {
   SessionCheckpoint,
   SubagentNode,
 } from "../../types";
+import { Button } from "../primitives/Button";
 import type { SelectOption } from "../primitives/Select";
 import { ChecksPanel } from "./ChecksPanel";
 import { FilesPanel } from "./FilesPanel";
 import { Inspector } from "./Inspector";
+import { InspectorSection } from "./Section";
 import { VerificationSection } from "./SessionAuthoritySections";
 import { TaskStatePanel } from "./TaskStatePanel";
 import { HostMemorySection, WindowPane } from "./WindowPane";
@@ -57,6 +59,7 @@ type Props = {
   busy: boolean;
   // The global configuration digest: the Checks panel re-reads when it changes (trust adds checks).
   configKey: string;
+  trusted?: boolean;
   trusting: boolean;
   labels: AppCopy;
   onTabChange: (tab: InspectorTab) => void;
@@ -115,6 +118,7 @@ export function WorkspaceInspector({
   running,
   busy,
   configKey,
+  trusted,
   trusting,
   labels,
   onTabChange,
@@ -138,6 +142,7 @@ export function WorkspaceInspector({
   onOpenSubject,
   onOpenFile,
 }: Props) {
+  const needsTrust = Boolean(selectedSessionId) && trusted === false;
   return (
     <Inspector
       tab={external ? "files" : tab}
@@ -183,13 +188,22 @@ export function WorkspaceInspector({
           checkpoints={checkpoints}
           labels={labels}
           configKey={configKey}
+          trustNotice={needsTrust ? (
+            <InspectorSection title={labels.ctxWindowTitle}>
+              <p className="tp-pane-muted" role="status">{labels.ctxTrustRequired}</p>
+              <Button size="sm" variant="secondary" disabled={trusting} onClick={onTrustWorkspace}>
+                {trusting ? labels.mcpTrusting : labels.mcpTrustWorkspace}
+              </Button>
+            </InspectorSection>
+          ) : undefined}
         />
       }
       hostMemory={<HostMemorySection health={health} pressure={pressure} labels={labels} />}
       checksPanel={
         <>
-          <VerificationSection sessionId={selectedSessionId} events={events} labels={labels} configKey={configKey} />
+          {!needsTrust && <VerificationSection sessionId={selectedSessionId} events={events} labels={labels} configKey={configKey} />}
           <ChecksPanel
+            verificationBlocked={needsTrust}
             sessionId={selectedSessionId}
             events={events}
             configKey={configKey}

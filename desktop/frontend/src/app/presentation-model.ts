@@ -168,6 +168,7 @@ export function threadWorkspaceLabels(labels: AppCopy): ComponentProps<typeof Th
     originToolInterrupted: labels.originToolInterrupted,
     originToolInterruptedBody: labels.originToolInterruptedBody,
     originCompletionBlocked: labels.originCompletionBlocked,
+    originRepeatedSteps: labels.originRepeatedSteps,
     originResume: labels.originResume,
     originTurn: labels.originTurn,
     originImported: labels.originImported,

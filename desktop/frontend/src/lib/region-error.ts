@@ -5,6 +5,11 @@
 
 export type RegionErrorKind = "unsupported" | "denied" | "error";
 
+/** Only the Host refusal code warrants a trust action, never a path or error detail containing it. */
+export function isWorkspaceUntrusted(error: unknown): boolean {
+  return /^(?:Error:\s*)?WORKSPACE_UNTRUSTED(?::|$)/.test(String(error));
+}
+
 const UNSUPPORTED = [
   "is not a function", // the binding is absent from this build
   "Wails bridge is not available",

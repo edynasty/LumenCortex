@@ -675,6 +675,34 @@ func (r *projectRecorder) of(path string) (backend.ProjectState, int) {
 	return r.last[path], r.n[path]
 }
 
+func TestUnchangedProjectSkipsEncodingButKeepsUnseenAndErrorRecovery(t *testing.T) {
+	app := &App{ctx: t.Context()}
+	recorder := recordProjects(app)
+	l := &listedProject{active: []string{"ended"}}
+	state := backend.ProjectState{Path: "project", State: backend.WorkspaceState{Sessions: []backend.Session{{ID: "ended"}}}}
+	app.projects.listed = map[string]*listedProject{state.Path: l}
+	show := func(asked bool, err error) { app.showProject(t.Context(), state.Path, l, state, err, asked) }
+	show(false, nil)
+	state.Unchanged = true
+	if allocs := testing.AllocsPerRun(50, func() { show(false, nil) }); allocs != 0 {
+		t.Fatalf("unchanged poll made %.1f allocations", allocs)
+	}
+	if got, n := recorder.of(state.Path); n != 1 || !slices.Equal(got.Unseen, []string{"ended"}) {
+		t.Fatalf("unseen state lost: %v, emitted %d times", got.Unseen, n)
+	}
+	app.ShowThread("ended")
+	show(false, nil)
+	if got, n := recorder.of(state.Path); n != 2 || len(got.Unseen) != 0 {
+		t.Fatalf("unseen change not sent once: %v, emitted %d times", got.Unseen, n)
+	}
+	show(false, errors.New("unavailable"))
+	show(false, nil)
+	show(true, nil)
+	if got, n := recorder.of(state.Path); n != 5 || got.Error != "" || len(got.State.Sessions) != 1 {
+		t.Fatalf("error recovery or explicit refresh suppressed: %+v, emitted %d times", got, n)
+	}
+}
+
 // A run that goes on in another project is seen from the open one: it is listed while it runs, its
 // thread is unseen once it ended, and showing the thread settles that.
 func TestListProjectsFollowsRunsOfAProjectThatIsNotOpen(t *testing.T) {

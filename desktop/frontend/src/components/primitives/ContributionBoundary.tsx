@@ -13,7 +13,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { regionErrorKind, type RegionErrorKind } from "../../lib/region-error";
+import { isWorkspaceUntrusted, regionErrorKind, type RegionErrorKind } from "../../lib/region-error";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -93,9 +93,10 @@ export function regionErrorText(kind: RegionErrorKind, labels: Omit<BannerLabels
  * An asynchronous read of the area failed. Shown in place, above whatever the area last showed;
  * `unsupported` offers no retry (the build lacks the capability).
  */
-export function RegionErrorBanner({ error, labels, onRetry }: { error: unknown; labels: BannerLabels; onRetry?: () => void }) {
-  const kind: RegionErrorKind = regionErrorKind(error);
-  const text = regionErrorText(kind, labels);
+export function RegionErrorBanner({ error, labels, onRetry }: { error: unknown; labels: BannerLabels & Pick<AppCopy, "hostErrors">; onRetry?: () => void }) {
+  const untrusted = isWorkspaceUntrusted(error);
+  const kind = untrusted ? "denied" : regionErrorKind(error);
+  const text = untrusted ? labels.hostErrors.WORKSPACE_UNTRUSTED : regionErrorText(kind, labels);
   return <RegionBanner alert={kind === "error"} text={text} retry={kind !== "unsupported" && onRetry ? { label: labels.regionRetry, run: onRetry } : undefined} />;
 }
 

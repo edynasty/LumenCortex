@@ -7,7 +7,7 @@
 .mode-switch-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
 .mode-switch {
   position: relative; display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; flex: none;
-  width: 166px;
+  width: 148px;
   height: var(--ctl-title); padding: 2px; border-radius: var(--r-md);
   background: var(--surface-sunken); box-shadow: inset 0 0 0 0.5px var(--line);
 }
@@ -23,7 +23,7 @@
 .mode-switch.is-ready .mode-switch-thumb { transition: transform var(--dur-base) var(--ease-out); }
 
 .mode-seg {
-  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px;
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px;
   height: calc(var(--ctl-title) - 4px); padding: 0 var(--sp-1); justify-content: center; border: none; border-radius: var(--r-sm);
   background: transparent; color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default;
   transition: color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
@@ -34,7 +34,7 @@
 .mode-seg:focus-visible { outline-offset: 0; }
 .mode-seg-label { line-height: 1; }
 
-.mode-switch.is-compact { width: calc(2 * var(--ctl-title) + 4px); }
+.mode-switch.is-compact { width: calc(2 * var(--ctl-title)); }
 .mode-switch.is-compact .mode-seg { padding: 0; }
 .mode-switch:not(.is-compact) .mode-seg:has(.mode-pulse) { justify-content: space-evenly; gap: 2px; }
 .mode-switch:not(.is-compact) .mode-seg:has(.mode-pulse) > svg { display: none; }

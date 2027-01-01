@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { bridge } from "../../lib/bridge";
+import { onSessionInvalidated } from "../../lib/session-invalidation";
 import { beginWorkspaceUpdate } from "./useWorkspaceController";
 import type {
   Message,
@@ -158,6 +159,8 @@ export function useSessionRuntimeState({
   });
 
   const opSeqRef = useRef(0);
+  const resetSeqRef = useRef(0);
+  const pagingSeqRef = useRef(0);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -168,59 +171,73 @@ export function useSessionRuntimeState({
     };
   }, []);
 
+  // Reset also invalidates reads from a discarded StrictMode effect with the very same owner.
+  const isCurrent = useCallback((owner: ThreadDomainOwner, seq: number) => (
+    mountedRef.current && seq > resetSeqRef.current && ownerMatches(activeOwnerRef.current, owner)
+  ), []);
+
+  // A newer message snapshot supersedes pending pagination, but not the other way around.
+  const finishPaging = useCallback((seq: number) => {
+    if (!pagingSeqRef.current || seq < pagingSeqRef.current) return;
+    pagingSeqRef.current = 0;
+    setLoadingOlder(false);
+  }, []);
+
   // Commit helper: each domain commits strictly when still owned by reqOwner and monotonic in seq.
   const commitMessages = useCallback(
     (reqOwner: ThreadDomainOwner, seq: number, next: { messages: Message[]; atLatest: boolean }) => {
-      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      if (!isCurrent(reqOwner, seq)) return;
+      finishPaging(seq);
       setMessagesSlice((prev) => {
         if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
         const messages = ownerMatches(prev.owner, reqOwner) ? keepRows(prev.value.messages, next.messages) : next.messages;
         return { owner: reqOwner, status: "ready", value: { ...next, messages }, seq };
       });
     },
-    [],
+    [finishPaging, isCurrent],
   );
 
   const failMessages = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    if (!isCurrent(reqOwner, seq)) return;
+    finishPaging(seq);
     setMessagesSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       const keepOwn = ownerMatches(prev.owner, reqOwner) && prev.status === "ready";
       return { owner: reqOwner, status: "error", value: keepOwn ? prev.value : { messages: NO_MESSAGES, atLatest: true }, seq };
     });
-  }, []);
+  }, [finishPaging, isCurrent]);
 
   const commitWorkflow = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: WorkflowSummary | null) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    if (!isCurrent(reqOwner, seq)) return;
     setWorkflowSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       return { owner: reqOwner, status: "ready", value, seq };
     });
-  }, []);
+  }, [isCurrent]);
 
   const failWorkflow = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    if (!isCurrent(reqOwner, seq)) return;
     setWorkflowSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       return { owner: reqOwner, status: "error", value: null, seq };
     });
-  }, []);
+  }, [isCurrent]);
 
   const commitSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SubagentTreeView) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    if (!isCurrent(reqOwner, seq)) return;
     setSubagentsSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       return { owner: reqOwner, status: "ready", value, seq };
     });
-  }, []);
+  }, [isCurrent]);
 
   const failSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    if (!isCurrent(reqOwner, seq)) return;
     setSubagentsSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       return { owner: reqOwner, status: "error", value: NO_SUBAGENTS, seq };
     });
-  }, []);
+  }, [isCurrent]);
 
   // Only the latest attempt can publish data. A transient failure says nothing
   // about access, so it cannot supersede an outstanding refusal.
@@ -233,7 +250,7 @@ export function useSessionRuntimeState({
     }));
 
     const settle = (value: SessionCheckpoint[] | null, error?: unknown) => {
-      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      if (!isCurrent(reqOwner, seq)) return;
       const refused = value === null && checkpointReadRefused(error);
       setCheckpointsSlice((prev) => {
         if (!ownerMatches(prev.owner, reqOwner) || seq <= prev.authoritativeSeq) return prev;
@@ -253,63 +270,47 @@ export function useSessionRuntimeState({
     // Keep the original rejection for refreshCurrent's caller.
     void read.then((value) => settle(value), (reason) => settle(null, reason));
     return read;
-  }, [external]);
+  }, [external, isCurrent]);
 
-  useEffect(() => {
-    // Immediately evict previous thread/workspace slices so no stale data survives across switches.
-    setLoadingOlder(false);
-    setMessagesSlice(emptyMessagesSlice());
-    setWorkflowSlice(emptyWorkflowSlice());
-    setSubagentsSlice(emptySubagentsSlice());
-    setCheckpointsSlice(emptyCheckpointsSlice());
-
-    if (!selectedSessionId) return;
-
-    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+  // Publish each domain as it settles. Keep the original promises so an explicit refresh still
+  // waits for all reads and reports the first failure in request order, even off the active thread.
+  const readThread = useCallback((reqOwner: ThreadDomainOwner, sessionId = reqOwner.sessionId) => {
     const seq = ++opSeqRef.current;
-    let cancelled = false;
-
-    void Promise.allSettled([
-      bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE),
-      external ? null : bridge.workflowSummary(selectedSessionId),
-      external ? NO_SUBAGENTS : bridge.subagentTree(selectedSessionId),
-      readCheckpoints(reqOwner, seq),
-    ]).then(([pageRes, summaryRes, subagentsRes]) => {
-      if (cancelled || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
-      if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
-      else failMessages(reqOwner, seq);
-
-      if (summaryRes.status === "fulfilled") commitWorkflow(reqOwner, seq, summaryRes.value);
-      else failWorkflow(reqOwner, seq);
-
-      if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
-      else failSubagents(reqOwner, seq);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    selectedSessionId,
-    external,
-    workspace,
-    workspaceGeneration,
-    commitMessages,
-    failMessages,
-    commitWorkflow,
-    failWorkflow,
-    commitSubagents,
-    failSubagents,
-    readCheckpoints,
-  ]);
+    const page = bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE);
+    const workflow = external ? Promise.resolve(null) : bridge.workflowSummary(sessionId);
+    const subagents = external ? Promise.resolve(NO_SUBAGENTS) : bridge.subagentTree(sessionId);
+    if (sessionId === reqOwner.sessionId) {
+      void page.then(
+        (value) => commitMessages(reqOwner, seq, { messages: value.messages, atLatest: true }),
+        () => failMessages(reqOwner, seq),
+      );
+      void workflow.then(
+        (value) => commitWorkflow(reqOwner, seq, value),
+        () => failWorkflow(reqOwner, seq),
+      );
+      void subagents.then(
+        (value) => commitSubagents(reqOwner, seq, value),
+        () => failSubagents(reqOwner, seq),
+      );
+    }
+    return [page, workflow, subagents, readCheckpoints(reqOwner, seq, sessionId)] as const;
+  }, [external, commitMessages, failMessages, commitWorkflow, failWorkflow, commitSubagents, failSubagents, readCheckpoints]);
 
   const reset = useCallback(() => {
+    resetSeqRef.current = opSeqRef.current;
+    domainRefreshRef.current = { subagents: undefined, checkpoints: undefined };
+    pagingSeqRef.current = 0;
     setLoadingOlder(false);
     setMessagesSlice(emptyMessagesSlice());
     setWorkflowSlice(emptyWorkflowSlice());
     setSubagentsSlice(emptySubagentsSlice());
     setCheckpointsSlice(emptyCheckpointsSlice());
   }, []);
+
+  useEffect(() => {
+    reset();
+    if (selectedSessionId) readThread(activeOwnerRef.current);
+  }, [selectedSessionId, workspace, workspaceGeneration, readThread, reset]);
 
   const replaceWorkflowSummary = useCallback((summary: WorkflowSummary | null) => {
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
@@ -320,120 +321,107 @@ export function useSessionRuntimeState({
   const refreshCurrent = useCallback(async (sessionId = selectedSessionId) => {
     if (!sessionId) return;
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
-    const targetsActiveThread = reqOwner.sessionId === sessionId;
-    const seq = ++opSeqRef.current;
     const commitWorkspace = beginWorkspaceUpdate(setWorkspaceState);
-    // R3-D2 + R3-SOL-02: Read each authoritative domain independently and commit ONLY fulfilled
-    // slices whose owner still matches `(workspace, workspaceGeneration, sessionId, selectionEpoch)`.
-    const [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes] = await Promise.allSettled([
-      bridge.getSession(sessionId),
-      bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE),
-      external ? null : bridge.workflowSummary(sessionId),
-      external ? NO_SUBAGENTS : bridge.subagentTree(sessionId),
-      readCheckpoints(reqOwner, seq, sessionId),
-    ]);
-    if (targetsActiveThread && ownerMatches(activeOwnerRef.current, reqOwner)) {
-      if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
-      else failMessages(reqOwner, seq);
-
-      if (summaryRes.status === "fulfilled") commitWorkflow(reqOwner, seq, summaryRes.value);
-      else failWorkflow(reqOwner, seq);
-
-      if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
-      else failSubagents(reqOwner, seq);
-    }
-    if (sessionRes.status === "fulfilled" && sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) {
-      const session = sessionRes.value;
+    const sessionRead = bridge.getSession(sessionId).then((session) => {
+      if (!mountedRef.current || !sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) return;
       commitWorkspace((current) => ({
         ...current,
         sessions: current.sessions.map((item) => item.id === session.id ? session : item),
       }));
-    }
-    const firstFailure = [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes].find(
-      (res): res is PromiseRejectedResult => res.status === "rejected",
-    );
+    });
+    const results = await Promise.allSettled([sessionRead, ...readThread(reqOwner, sessionId)]);
+    const firstFailure = results.find((res): res is PromiseRejectedResult => res.status === "rejected");
     if (firstFailure) throw firstFailure.reason;
-  }, [
-    selectedSessionId,
-    external,
-    setWorkspaceState,
-    commitMessages,
-    failMessages,
-    commitWorkflow,
-    failWorkflow,
-    commitSubagents,
-    failSubagents,
-    readCheckpoints,
-  ]);
+  }, [selectedSessionId, setWorkspaceState, readThread]);
 
   const ownMessagesReady = ownerMatches(messagesSlice.owner, activeOwner) && messagesSlice.status === "ready";
   const currentMessages = ownMessagesReady ? messagesSlice.value.messages : NO_MESSAGES;
   const currentAtLatest = ownMessagesReady ? messagesSlice.value.atLatest : true;
 
-  const loadOlder = useCallback(async () => {
-    if (!selectedSessionId || loadingOlder || !ownMessagesReady || currentMessages.length === 0) return;
-    const before = currentMessages[0].seq;
-    if (before <= 0) return;
-
-    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+  const readPage = useCallback(async (before: number) => {
+    const reqOwner = activeOwner;
+    if (!reqOwner.sessionId || !mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    // Jumping to latest can replace an older-page request, even before React renders the spinner.
+    if (before !== -1 && pagingSeqRef.current) return;
     const seq = ++opSeqRef.current;
+    pagingSeqRef.current = seq;
     setLoadingOlder(true);
     try {
-      const page = await bridge.messagePage(selectedSessionId, before, MESSAGE_PAGE_SIZE);
-      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      const page = await bridge.messagePage(reqOwner.sessionId, before, MESSAGE_PAGE_SIZE);
+      if (!isCurrent(reqOwner, seq) || pagingSeqRef.current !== seq) return;
+      if (before === -1) {
+        commitMessages(reqOwner, seq, { messages: page.messages, atLatest: true });
+        return;
+      }
       setMessagesSlice((prev) => {
-        if (!ownerMatches(prev.owner, reqOwner)) return prev;
+        if (!ownerMatches(prev.owner, reqOwner) || prev.status !== "ready" || seq < prev.seq
+          || prev.value.messages[0]?.seq !== before) return prev;
         const merged = mergeMessages(page.messages, prev.value.messages);
         if (merged.length > MAX_LOADED_MESSAGES) {
           return { owner: reqOwner, status: "ready", value: { messages: merged.slice(0, MAX_LOADED_MESSAGES), atLatest: false }, seq };
         }
-        return { owner: reqOwner, status: "ready", value: { messages: merged, atLatest: prev.value.atLatest }, seq };
+        // Prepending didn't change the tail. Don't fence out a pending recovery of the final reply.
+        return { ...prev, value: { ...prev.value, messages: merged } };
       });
     } catch (err) {
-      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setError(String(err));
+      if (isCurrent(reqOwner, seq) && pagingSeqRef.current === seq) setError(String(err));
     } finally {
-      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setLoadingOlder(false);
+      if (isCurrent(reqOwner, seq)) finishPaging(seq);
     }
-  }, [currentMessages, loadingOlder, ownMessagesReady, selectedSessionId, setError]);
+  }, [activeOwner, commitMessages, finishPaging, isCurrent, setError]);
 
-  const jumpToLatest = useCallback(async () => {
-    if (!selectedSessionId) return;
-    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
-    const seq = ++opSeqRef.current;
-    setLoadingOlder(true);
-    try {
-      const page = await bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE);
-      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
-      commitMessages(reqOwner, seq, { messages: page.messages, atLatest: true });
-    } catch (err) {
-      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setError(String(err));
-    } finally {
-      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setLoadingOlder(false);
-    }
-  }, [commitMessages, selectedSessionId, setError]);
+  const loadOlder = useCallback(async () => {
+    const before = currentMessages[0]?.seq;
+    if (before > 0) await readPage(before);
+  }, [currentMessages, readPage]);
+
+  const jumpToLatest = useCallback(() => readPage(-1), [readPage]);
 
   const mergeNewest = useCallback((reqOwner: ThreadDomainOwner, seq: number, incoming: Message[]) => {
+    if (!isCurrent(reqOwner, seq)) return;
+    finishPaging(seq);
     setMessagesSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
       const base = ownerMatches(prev.owner, reqOwner) && prev.status === "ready" ? prev.value.messages : NO_MESSAGES;
+      // A watch outage can span more than one page. Keep a single contiguous window so the
+      // first visible row is always a valid cursor for recovering any missing history.
+      const last = base.at(-1);
+      const messages = !last || incoming[0]?.seq > last.seq + 1 ? incoming : mergeMessages(base, incoming);
       return {
         owner: reqOwner,
         status: "ready",
-        value: { messages: mergeMessages(base, incoming).slice(-MAX_LOADED_MESSAGES), atLatest: true },
+        value: { messages: messages.length > MAX_LOADED_MESSAGES ? messages.slice(-MAX_LOADED_MESSAGES) : messages, atLatest: true },
         seq,
       };
     });
-  }, []);
+  }, [finishPaging, isCurrent]);
 
   /** An answer became a row: only the rows are read. A read that fails is made up for by the run's next event. */
   const loadNewest = useCallback(() => {
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
     if (!reqOwner.sessionId || !currentAtLatest) return;
     const seq = ++opSeqRef.current;
-    bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE).then((page) => {
-      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) mergeNewest(reqOwner, seq, page.messages);
-    }, () => undefined);
+    void bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE).then(
+      (page) => mergeNewest(reqOwner, seq, page.messages),
+      () => undefined,
+    );
   }, [currentAtLatest, mergeNewest]);
+
+  const refreshTail = useCallback(() => {
+    const reqOwner = activeOwnerRef.current;
+    if (!reqOwner.sessionId) return;
+    loadNewest();
+    if (external) return;
+    const seq = ++opSeqRef.current;
+    // Like the tail page, this is best-effort: a failed read leaves the last good state in place.
+    void bridge.workflowSummary(reqOwner.sessionId).then(
+      (value) => commitWorkflow(reqOwner, seq, value),
+      () => undefined,
+    );
+  }, [commitWorkflow, external, loadNewest]);
+  useEffect(() => {
+    if (selectedSessionId) return onSessionInvalidated(selectedSessionId, refreshTail);
+  }, [selectedSessionId, refreshTail]);
 
   const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
@@ -481,29 +469,17 @@ export function useSessionRuntimeState({
 
     if (
       event.type === "session.complete" ||
-      (external && (event.type === "session.message" || event.type === "run.stopped")) ||
+      (external && event.type === "session.message") ||
+      event.type === "run.stopped" || event.type === "session.failed" ||
       event.type === "session.interrupted" ||
       event.type === "tool.end" ||
       event.type === "workflow.transition" ||
       event.type === "workflow.gate_waiting" ||
       event.type === "workflow.approved"
     ) {
-      const seq = ++opSeqRef.current;
-      const shouldFetchMessages = currentAtLatest;
-      void Promise.allSettled([
-        shouldFetchMessages ? bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE) : Promise.resolve(null),
-        external ? null : bridge.workflowSummary(reqOwner.sessionId),
-      ]).then(([pageRes, summaryRes]) => {
-        if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
-        if (pageRes.status === "fulfilled" && pageRes.value) {
-          mergeNewest(reqOwner, seq, pageRes.value.messages);
-        }
-        if (summaryRes.status === "fulfilled") {
-          commitWorkflow(reqOwner, seq, summaryRes.value);
-        }
-      });
+      refreshTail();
     }
-  }, [commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents, mergeNewest, readCheckpoints]);
+  }, [commitSubagents, external, failSubagents, readCheckpoints, refreshTail]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";

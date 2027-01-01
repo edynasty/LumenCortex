@@ -262,6 +262,7 @@ export const threadMessages: Message[] = [
   ...messages,
   { sessionId: session.id, seq: 4, role: "tool", json: { tool_call_id: "call_1", origin: "tool_interrupted", content: "run ended before the tool result was saved; re-check workspace state before repeating side effects" } },
   { sessionId: session.id, seq: 5, role: "user", json: { origin: "completion_blocked", content: "Workflow contract rejected completion: the verify action has not passed. Continue the current action and obtain the required evidence." } },
+  { sessionId: session.id, seq: 6, role: "system", json: { kind: "runtime_notice", origin: "repeated_steps", content: "" } },
 ];
 
 export const visualConfigState: ConfigState = {

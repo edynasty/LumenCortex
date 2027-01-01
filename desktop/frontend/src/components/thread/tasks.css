@@ -1,17 +1,15 @@
 /*
- * C3 thread surface (ADR-0006 D2/D4), Lumen Glass: the resolution pill beside the run status,
+ * C3 thread surface (ADR-0006 D2/D4), Lumen Glass: the objective's resolution pill,
  * the delegation grant chip, execution task cards and task result blocks. Task cards share the
  * ledger's `.block` material (thread.css); this sheet adds the state tones and facts.
  */
 
-/* The thread's resolution sits beside the run status: a turn that ended is not a done objective. */
+/* Only closed objectives are marked in the thread header. */
 .resolution-pill {
   display: inline-flex; align-items: center; gap: 6px; max-width: 320px; height: 24px; padding: 0 10px;
   border: none; border-radius: var(--r-pill); background: var(--surface-sunken); color: var(--fg-2);
   font-size: var(--text-2xs); font-weight: var(--weight-medium); white-space: nowrap;
 }
-.resolution-pill.view-open { color: var(--fg-2); }
-.resolution-pill.view-review { background: var(--warn-soft); color: var(--warn); }
 .resolution-pill.view-done { background: var(--ok-soft); color: var(--ok); }
 .resolution-pill.view-dropped { color: var(--fg-3); text-decoration: line-through; text-decoration-color: var(--fg-4); }
 

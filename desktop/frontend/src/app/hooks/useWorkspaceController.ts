@@ -328,11 +328,15 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
   // Answers "" once the project is trusted, else why it is not, for the caller to show. The usual refusal is a global file changed
   // since it was read, so a failure reads it again: the next try must carry the current digest.
   const trustWorkspace = useCallback(async (): Promise<string> => {
+    if (opening || !state.workspace || config.workspace !== state.workspace || !sameOwner(state, current.current)) {
+      return "WORKSPACE_CHANGED";
+    }
     setTrusting(true);
     setError("");
     const request = ++configRequest.current;
     try {
-      const next = await bridge.trustWorkspace(config.globalDigest);
+      const next = await bridge.trustWorkspace(config.globalDigest, state.workspaceGeneration ?? 0);
+      if (!sameOwner(state, current.current) || next.workspace !== state.workspace) return "WORKSPACE_CHANGED";
       if (request === configRequest.current) setConfig(next);
       return "";
     } catch (err) {
@@ -342,7 +346,7 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     } finally {
       setTrusting(false);
     }
-  }, [config.globalDigest, refreshConfig, setError]);
+  }, [config.globalDigest, config.workspace, opening, state, refreshConfig, setError]);
 
   return {
     state,

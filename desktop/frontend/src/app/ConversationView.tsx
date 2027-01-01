@@ -85,7 +85,7 @@ export function ConversationView(props: Props) {
     loadedThrough: atLatest ? c.messages.at(-1)?.seq ?? -1 : undefined, loadRows: c.loadNewest,
   });
   const body = (
-    <ComposerStatus.Provider value={{ session: c.session, events: props.events, configKey: props.config.globalDigest, fast: c.fast,
+    <ComposerStatus.Provider value={{ session: c.session, events: props.events, configKey: props.config.globalDigest, trusted: props.config.trusted, fast: c.fast,
       messages: c.messagesLoaded && c.atLatest ? c.messages : undefined, onOpenContext: props.onOpenContext }}>
       <ThreadCopyContext.Provider value={threadCopy(props.labels)}><ConversationBody {...props} /></ThreadCopyContext.Provider>
     </ComposerStatus.Provider>
@@ -204,6 +204,7 @@ function ConversationBody({
           historicalMessages={!c.atLatest}
           loadingOlderMessages={c.loadingOlder}
           running={c.running}
+          activeRunId={c.activeRunId}
           statusLabel={sessionStatusLabel(labels, current.status, c.running)}
           statusDetail={statusDetail}
           runningElsewhere={isRunningElsewhere(current.status, c.running)}

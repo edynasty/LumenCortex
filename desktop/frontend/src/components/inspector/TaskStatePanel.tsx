@@ -70,7 +70,7 @@ type Props = {
   pane?: "task" | "window";
   /** Opens an execution task's own session (the Run pane's subagent tree uses the same callback). */
   onOpenTask?: (sessionId: string) => void;
-  /** The session's durable status, which decides whether "ready for review" is said (`reviewReady`). */
+  /** The durable status, considered alongside the local run and Core's task state. */
   sessionStatus?: string;
 };
 
@@ -256,7 +256,7 @@ export function TaskStatePanel({ sessionId, running, events, labels, pane = "tas
         {resolution && resolvedByLabel(labels, resolution.by) && (
           <p className="tp-pane-muted">{resolvedByLabel(labels, resolution.by)}</p>
         )}
-        {reviewReady(info?.readyForReview === true, sessionStatus) && (
+        {info?.sessionId === sessionId && reviewReady(info, sessionStatus, running) && (
           <p className="task-ready">
             <Icon name="review" size={12} />
             {labels.taskReadyForReview}

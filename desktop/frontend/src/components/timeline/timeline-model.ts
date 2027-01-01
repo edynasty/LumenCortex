@@ -52,7 +52,7 @@ export function isOutputEvent(type: string): boolean {
  * the sub-agent's own session has those events, and choosing the agent shows them.
  */
 export function isTimelineEvent(type: string): boolean {
-  return !isOutputEvent(type) && type !== "subagent.event";
+  return !isOutputEvent(type) && type !== "subagent.event" && type !== "watch.refresh" && type !== "watch.resync" && type !== "watch.closed";
 }
 
 export function eventKey(event: RuntimeEvent): string {

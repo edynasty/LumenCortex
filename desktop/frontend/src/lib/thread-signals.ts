@@ -22,7 +22,7 @@ export function currentTool(events: readonly RuntimeEvent[], sessionId: string):
       if (id) ended.add(id);
       continue;
     }
-    if (event.type === "run.stopped" || event.type === "session.complete" || event.type === "session.failed" || event.type === "session.interrupted") return undefined;
+    if (event.type === "run.started" || event.type === "run.stopped" || event.type === "session.complete" || event.type === "session.failed" || event.type === "session.interrupted") return undefined;
     if (event.type !== "tool.start") continue;
     if (id && ended.has(id)) return undefined;
     const name = typeof event.data?.name === "string" ? event.data.name : "";
@@ -49,10 +49,12 @@ export function checkTally(info: ChecksInfo | undefined): CheckTally | undefined
 export type RunUsage = { requests: number; tokens: number; estimatedTokens: number };
 
 /** The newest `budget.spend` of the session in the window's events (Core's running total for the run). */
-export function usageFromEvents(events: readonly RuntimeEvent[], sessionId: string): RunUsage | undefined {
+export function usageFromEvents(events: readonly RuntimeEvent[], sessionId: string, runId?: string): RunUsage | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (event.sessionId !== sessionId || event.type !== "budget.spend") continue;
+    if (event.sessionId !== sessionId) continue;
+    if (event.type === "run.started") break;
+    if (event.type !== "budget.spend" || (runId && event.runId !== runId)) continue;
     const requests = Number(event.data?.modelRequests) || 0;
     const tokens = Number(event.data?.knownTokens) || 0;
     const estimatedTokens = Number(event.data?.estimatedTokens) || 0;
@@ -63,8 +65,10 @@ export function usageFromEvents(events: readonly RuntimeEvent[], sessionId: stri
 }
 
 /** The session's own spend in a Hub view, as Core recorded it for its latest run. */
-export function usageFromHub(view: HubView | undefined, sessionId: string): RunUsage | undefined {
-  const spend: HubSpend | undefined = view?.agents.find((agent) => agent.sessionId === sessionId)?.spend;
+export function usageFromHub(view: HubView | undefined, sessionId: string, runId?: string): RunUsage | undefined {
+  const agent = view?.agents.find(row => row.sessionId === sessionId);
+  if (runId && (agent?.runId !== runId || !agent.live)) return;
+  const spend: HubSpend | undefined = agent?.spend;
   if (!spend || (spend.requests === 0 && spend.totalTokens === 0)) return undefined;
   return { requests: spend.requests, tokens: spend.totalTokens, estimatedTokens: 0 };
 }

@@ -230,10 +230,10 @@ test.describe("window shell", () => {
       };
       app.AttachManagedTerminal = async () => undefined;
       const trust = app.TrustWorkspace.bind(app);
-      app.TrustWorkspace = async (digest) => {
+      app.TrustWorkspace = async (digest, generation) => {
         if (++asked === 1) throw "PRECONDITION_FAILED: global configuration changed concurrently";
         trusted = true;
-        return trust(digest);
+        return trust(digest, generation);
       };
     });
     await page.keyboard.press("Control+Backquote");
@@ -516,7 +516,7 @@ test.describe("window shell", () => {
     expect(await openCalls(page)).toBe(0);
   });
 
-  test("picking a different folder opens it once, replacing its restored tab with the new draft", async ({ page }) => {
+  test("picking a different folder opens it once with its own new draft", async ({ page }) => {
     await open(page);
     await openThread(page, "Cache eviction benchmarks");
     await openThread(page, "Provider settings refactor");
@@ -529,7 +529,7 @@ test.describe("window shell", () => {
     await page.getByRole("button", { name: /^Choose a project:/ }).click();
     await page.getByRole("menuitem", { name: /^Open another folder/ }).click();
     await expect(page.getByRole("heading", { name: "What should we do in runtime?" })).toBeVisible();
-    await expect(page.locator(".composer textarea")).toHaveValue("Use the new folder");
+    await expect(page.locator(".composer textarea")).toHaveValue("");
     expect(await openCalls(page)).toBe(3);
   });
 
@@ -1015,7 +1015,8 @@ test.describe("Core-backed interactions", () => {
     const settings = await openSettingsPane(page, /^Agents/);
     await expect(settings.getByRole("heading", { level: 3, name: "Agents" })).toBeVisible();
 
-    await settings.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
+    const agentRow = settings.locator(".expand-row", { has: page.locator(".expand-name", { hasText: /^Agent$/ }) }).locator(".expand-toggle");
+    await agentRow.click();
     await settings.locator(".agents-instructions").fill("Lead with the conclusion, then the evidence.");
     await expect(settings.getByText("Unsaved changes")).toBeVisible();
     // Exact: the nav item of a pane with unsaved edits is named "Agents Unsaved changes".
@@ -1025,7 +1026,7 @@ test.describe("Core-backed interactions", () => {
     // The edit survives the pane unmounting: it went through the bridge, and no draft holds it.
     await settings.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^General/ }).click();
     await settings.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Agents/ }).click();
-    await settings.getByRole("button", { name: /^Agent( Built-in)?$/ }).click();
+    await agentRow.click();
     await expect(settings.locator(".agents-instructions")).toHaveValue("Lead with the conclusion, then the evidence.");
   });
 
@@ -1068,7 +1069,100 @@ test.describe("Core-backed interactions", () => {
     expect(sent?.policy).toBeTruthy();
   });
 
-  test("the bucket pins session statistics and separates session totals from recent receipts", async ({ page }) => {
+  for (const limit of [undefined, 40]) {
+    test(`the Run pane sends ${limit ?? "no"} step limit on resume`, async ({ page }) => {
+      await open(page);
+      await openThread(page, "Improve review diff rendering");
+      await page.keyboard.press("ControlOrMeta+i");
+      const pane = page.locator(".inspector");
+      await pane.getByRole("radio", { name: "Run" }).click();
+      const steps = pane.getByRole("spinbutton", { name: "Max steps" });
+      await expect(steps).toHaveValue("");
+      await steps.fill("40");
+      if (limit === undefined) await steps.clear();
+      await expect(steps).toHaveValue(String(limit ?? ""));
+      const sent = page.waitForEvent("console", message => message.text().startsWith("run-limits:"));
+      await page.evaluate(() => {
+        const app = window.go!.main!.App!;
+        const original = app.ContinueAgent.bind(app);
+        app.ContinueAgent = (id, message, config) => {
+          console.log(`run-limits:${config.maxSteps}:${config.maxToolCallsPerStep}`);
+          return original(id, message, config);
+        };
+      });
+      await page.getByRole("textbox", { name: FOLLOW_UP }).fill("Check the next file");
+      await page.getByRole("button", { name: "Resume" }).click();
+      expect((await sent).text()).toBe(`run-limits:${limit}:8`);
+    });
+  }
+
+  test("an unwatched step-limit stop clears the running UI without offering review", async ({ page }) => {
+    await open(page);
+    await openThread(page, "Provider settings refactor");
+    await page.waitForFunction(() => Reflect.get(window, "__lcxEventsDelivered"));
+    await expect(page.locator(".run-line")).toBeVisible();
+    await expect(page.getByRole("note", { name: /Tool calls returned the same results/ })).toBeVisible();
+    await expect(page.locator(".interrupted-block")).toHaveCount(0);
+    // A second surface finishes the run. The watched stream missed the terminal page;
+    // only the project reader sees that the daemon no longer owns the run.
+    await page.evaluate(async () => {
+      const app = window.go!.main!.App!;
+      const before = await app.GetState();
+      const sessions = before.sessions.map(row => row.id === "session-demo"
+        ? { ...row, status: "interrupted", cause: { kind: "max_steps" } } : row);
+      const stopped = { ...before, sessions, activeRuns: [] };
+      app.GetState = async () => stopped;
+      Reflect.get(window, "__lcxEmit")("project:state", { path: before.workspace, state: stopped });
+    });
+    await expect(page.locator(".run-line")).toBeHidden();
+    await expect(page.locator(".interrupted-block")).toContainText("Step limit reached");
+    await expect(page.getByText("Ready for review")).toHaveCount(0);
+  });
+
+  test("a stale running row recovers even if both readers already see an empty run set", async ({ page }) => {
+    await open(page);
+    await openThread(page, "Provider settings refactor");
+    await page.waitForFunction(() => Reflect.get(window, "__lcxEventsDelivered"));
+    await page.evaluate(async () => {
+      const app = window.go!.main!.App!;
+      const state = await app.GetState();
+      app.GetState = async () => ({ ...state, activeRuns: [] });
+      Reflect.get(window, "__lcxEmit")("runtime:event", { type: "watch.closed", workspaceGeneration: state.workspaceGeneration, sessionId: "session-demo" });
+    });
+    await expect(page.locator(".run-line")).toBeHidden();
+    await page.evaluate(async () => {
+      const app = window.go!.main!.App!;
+      const before = await app.GetState();
+      const sessions = before.sessions.map(row => row.id === "session-demo"
+        ? { ...row, status: "interrupted", cause: { kind: "max_steps" } } : row);
+      const stopped = { ...before, sessions };
+      app.GetState = async () => stopped;
+      Reflect.get(window, "__lcxEmit")("project:state", { path: before.workspace, state: stopped });
+    });
+    await expect(page.locator(".interrupted-block")).toContainText("Step limit reached");
+  });
+
+  test("an untrusted project explains the missing context and offers one import recovery", async ({ page }) => {
+    await open(page, "harness=untrusted");
+    await openThread(page, "Provider settings refactor");
+    await page.locator(".meter-control").click();
+    const stats = page.getByRole("dialog", { name: "Session statistics" });
+    await expect(stats).toContainText("Trust this workspace to view the context window");
+    await expect(stats).toContainText("25.8k");
+    await stats.getByRole("button", { name: "View context details" }).click();
+    await expect(page.locator(".inspector")).toContainText("Trust this workspace to view the context window");
+    await nav(page).getByRole("button", { name: "Import sessions" }).click();
+    const sheet = page.locator(".omp-import-sheet");
+    await expect(sheet).toContainText("Only trust projects from a source you know");
+    await expect(sheet).not.toContainText("WORKSPACE_UNTRUSTED");
+    await sheet.getByRole("button", { name: "Trust this workspace", exact: true }).click();
+    await expect(sheet.getByRole("button", { name: /Fix the parser bug/ })).toBeVisible();
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator(".inspector")).toContainText("14,000 / 28,000");
+    await expect(page.locator(".inspector")).toContainText("90%");
+  });
+
+  test("the context ring pins session statistics and separates session totals from recent receipts", async ({ page }) => {
     await open(page, "", 1180);
     await openThread(page, "Provider settings refactor");
     await page.getByRole("button", { name: "50% of the usable window occupied" }).click();
@@ -1079,6 +1173,15 @@ test.describe("Core-backed interactions", () => {
     await expect(details).toContainText("66.7 tok/s");
     await expect(details).toContainText("90%");
     await expect(details.getByRole("img", { name: /Cache hit rate/ })).toHaveAccessibleName(/50%, 90%/);
+    await expect(details.getByRole("meter", { name: "Cache hits" })).toHaveAttribute("value", "0.74");
+    const plot = details.getByRole("slider", { name: "Throughput and cache" });
+    await plot.press("ArrowLeft");
+    await expect(plot).toHaveAttribute("aria-valuetext", /41.5 tok\/s · 50%/);
+    await plot.press("End");
+    await expect(plot).toHaveAttribute("aria-valuetext", /66.7 tok\/s · 90%/);
+    await details.getByText("More statistics").click();
+    await expect(details).toContainText("18,500");
+    await expect(details).toContainText("6,500");
     await page.keyboard.press("Escape");
     await expect(details).toBeHidden();
     await openThread(page, "Improve review diff rendering");
@@ -1184,7 +1287,7 @@ test.describe("Core-backed interactions", () => {
   test("a saved summary toggles separately from the assistant answer", async ({ page }) => {
     await open(page, "", 1180);
     await openThread(page, "Improve review diff rendering");
-    const toggle = page.locator("summary").filter({ hasText: /^Thinking$/ });
+    const toggle = page.getByRole("button", { name: /^Thinking$/ });
     const detail = page.getByText("Compared the left and right gutters at narrow widths.", { exact: true });
     await expect(toggle).toBeVisible();
     await expect(detail).toBeHidden();
@@ -1299,23 +1402,26 @@ test.describe("Core-backed interactions", () => {
     await expect(runIn).toHaveAccessibleName("Run in: New worktree");
     await expect(runIn).toBeFocused();
 
-    // What is written goes along to another project, and to none; the keyboard stays with it.
+    // Switching projects keeps keyboard focus but selects the destination's own draft.
     const input = page.locator(".composer textarea");
     await input.fill("Compare the two caches");
     await project.click();
     await page.getByRole("menuitemradio", { name: "runtime", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should we do in runtime?" })).toBeVisible();
-    await expect(input).toHaveValue("Compare the two caches");
+    await expect(input).toHaveValue("");
     await expect(input).toBeFocused();
+    await input.fill("Measure startup");
     await project.click();
     await page.getByRole("menuitemradio", { name: /^No project/ }).click();
     await expect(project).toHaveAccessibleName("Choose a project: No project");
-    await expect(input).toHaveValue("Compare the two caches");
+    await expect(input).toHaveValue("");
+    await input.fill("Unassigned task");
     await expect(runIn).toHaveCount(0);
     await expect(page.locator(".composer-bar").getByRole("button", { name: "Context", exact: true })).toHaveCount(0);
     await project.click();
     await page.getByRole("menuitemradio", { name: "lumencortex", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should we do in lumencortex?" })).toBeVisible();
+    await expect(input).toHaveValue("Compare the two caches");
 
     // An existing conversation shows the session's runtime identity in the same strip, read-only.
     await openThread(page, "Provider settings refactor");
@@ -1466,7 +1572,7 @@ async function openProviderPane(page: Page) {
   await expect(palette).toBeHidden();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Models & providers" })).toBeVisible();
-  await page.locator(".provider-row").filter({ hasText: "DeepSeek" }).click();
+  await page.locator(".expand-row", { has: page.locator(".expand-name", { hasText: "DeepSeek" }) }).locator(".expand-toggle").click();
   await expect(page.getByText("Reads environment variable DEEPSEEK_API_KEY (not set)")).toBeVisible();
 }
 
@@ -1509,8 +1615,8 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
     await pane.getByRole("button", { name: "Add server" }).first().click();
     const heights = await pane.evaluate((root) => {
       const h = (el: Element) => Math.round(el.getBoundingClientRect().height);
-      const fields = [...root.querySelectorAll(".extensions-editor input.input")].map(h);
-      const selects = [...root.querySelectorAll(".extensions-editor .desktop-select-trigger")].map(h);
+      const fields = [...root.querySelectorAll(".extensions-form input.input")].map(h);
+      const selects = [...root.querySelectorAll(".extensions-form .desktop-select-trigger")].map(h);
       return { fields, selects, token: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ctl-field")) };
     });
     expect(heights.fields.length).toBeGreaterThan(0);
@@ -1539,13 +1645,14 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
     await expect(pane.getByText("Reads environment variable MY_PROVIDER_KEY (not set)")).toBeVisible();
     await expect(field).toHaveValue("$" + "{MY_PROVIDER_KEY}");
 
-    // With an env reference configured there is no stored key to remove, so no Remove
+    // With an env reference configured there is no stored key to remove, so no key actions
     // button exists (backend leaves env references alone). Store a literal again to remove it.
-    await expect(pane.getByRole("button", { name: "Remove" })).toHaveCount(0);
+    await expect(pane.getByRole("button", { name: "API key actions" })).toHaveCount(0);
     await field.fill("sk-stub-NEVER-PRINT-2468");
     await pane.getByRole("button", { name: "Save" }).click();
     await expect(pane.getByText("Saved locally")).toBeVisible();
-    await pane.getByRole("button", { name: "Remove" }).click();
+    await pane.getByRole("button", { name: "API key actions" }).click();
+    await page.getByRole("menuitem", { name: "Clear saved API key" }).click();
     await pane.getByRole("button", { name: "Confirm removal" }).click();
     await expect(pane.getByText("No API key configured")).toBeVisible();
     await expect(page.locator(".lc-window")).not.toContainText("sk-stub-NEVER-PRINT-2468");
@@ -1582,16 +1689,16 @@ test.describe("skills pane: discovered sources and conflicts", () => {
     const pane = page.getByRole("region", { name: "Settings" });
     await pane.getByRole("button", { name: "Skills", exact: true }).click();
 
-    const list = pane.locator(".skill-list");
+    const list = pane.getByRole("list", { name: "Skills" });
     // The project scope: this repository's own skill plus the linked .agents skill.
-    await expect(list.locator(".skill-badge", { hasText: "LumenCortex" }).first()).toBeVisible();
-    await expect(list.locator(".skill-badge", { hasText: ".agents" }).first()).toBeVisible();
-    await expect(list.locator(".skill-badge", { hasText: "Link" }).first()).toBeVisible();
-    await expect(list.locator(".skill-badge", { hasText: "Read-only" }).first()).toBeVisible();
+    await expect(list.locator(".skill-badges .badge", { hasText: "LumenCortex" }).first()).toBeVisible();
+    await expect(list.locator(".skill-badges .badge", { hasText: ".agents" }).first()).toBeVisible();
+    await expect(list.locator(".skill-badges .badge", { hasText: "Link" }).first()).toBeVisible();
+    await expect(list.locator(".skill-badges .badge", { hasText: "Read-only" }).first()).toBeVisible();
 
     // The global scope: the same-id .claude duplicate is shadowed, and one link is broken.
     await pane.getByRole("radio", { name: "Global" }).click();
-    await expect(list.locator(".skill-badge", { hasText: ".claude" }).first()).toBeVisible();
+    await expect(list.locator(".skill-badges .badge", { hasText: ".claude" }).first()).toBeVisible();
     await expect(list.getByText("Shadowed by global:lumencortex")).toBeVisible();
     await expect(list.getByText(/broken link/)).toBeVisible();
     const omp = list.getByRole("button", { name: /Review notes/ });
@@ -1712,7 +1819,7 @@ test.describe("plugins", () => {
 });
 
 const TAB = (page: Page, title: RegExp) => page.getByRole("tab", { name: title });
-const activeTab = (page: Page) => page.locator('[role="tab"][aria-selected="true"]');
+const activeTab = (page: Page) => page.locator('.lc-window > .toolbar [role="tab"][aria-selected="true"]');
 
 async function openTabThread(page: Page, title: string) {
   await openThread(page, title);
@@ -1772,8 +1879,8 @@ test.describe("tabs", () => {
   test("Conversation, Changes, then Back and Forward move through the history with correct disabled states", async ({ page }) => {
     await open(page);
     await openTabThread(page, "Upgrade SQLite driver");
-    const back = page.getByRole("button", { name: "Back" });
-    const forward = page.getByRole("button", { name: "Forward" });
+    const back = page.locator(".lc-window > .toolbar .toolbar-nav").getByRole("button", { name: "Back", exact: true });
+    const forward = page.locator(".lc-window > .toolbar .toolbar-nav").getByRole("button", { name: "Forward", exact: true });
     await expect(back).toHaveAttribute("aria-disabled", "true");
     await expect(forward).toHaveAttribute("aria-disabled", "true");
 
@@ -2313,6 +2420,7 @@ test.describe("settings tab", () => {
     const region = settingsRegion(page);
     const item = (name: RegExp) => region.locator(".settings-nav-item", { hasText: name });
     await item(/^Models/).click();
+    await region.locator(".expand-row .expand-toggle").first().click();
     await region.getByRole("button", { name: "Edit", exact: true }).first().click();
     await region.getByLabel(/^Display name/).fill("Anthropic EU");
     await expect(item(/^Models/).getByRole("img", { name: "Unsaved changes" })).toBeVisible();

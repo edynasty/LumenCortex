@@ -142,10 +142,14 @@ func (r *Runtime) ConfigState() (ConfigState, error) {
 
 // TrustWorkspace lists the open workspace in the global trustedWorkspaces. globalDigest is the
 // GlobalDigest the UI last saw; a changed file is config.ErrConflict and nothing is written.
-func (r *Runtime) TrustWorkspace(globalDigest string) (ConfigState, error) {
+func (r *Runtime) TrustWorkspace(globalDigest string, generation uint64) (ConfigState, error) {
 	pin, err := r.pinWorkspace()
 	if err != nil {
 		return ConfigState{}, err
+	}
+	// A digest belongs to the global file, so it cannot identify the project the user saw.
+	if pin.generation != generation {
+		return ConfigState{}, ErrWorkspaceChanged
 	}
 	ctx := context.Background()
 	c := pin.host.client

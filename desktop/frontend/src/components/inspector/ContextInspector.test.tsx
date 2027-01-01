@@ -111,6 +111,20 @@ describe("ContextInspector", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("removes a previously readable graph on trust loss and replaces it only after a successful retry", async () => {
+    bridge.contextGraph.mockResolvedValueOnce(graph(1))
+      .mockRejectedValueOnce(new Error("WORKSPACE_UNTRUSTED: /private/source"))
+      .mockResolvedValueOnce(graph(2));
+    render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);
+    await screen.findByText(/Version 1/);
+    fireEvent.click(screen.getByRole("button", { name: labels.runtimeRefresh }));
+    expect(await screen.findByText(labels.hostErrors.WORKSPACE_UNTRUSTED)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/Version 1|private\/source|Implicit rowid breaks/);
+    fireEvent.click(screen.getByRole("button", { name: labels.regionRetry }));
+    expect(await screen.findByText(/Version 2/)).toBeVisible();
+    expect(screen.queryByText(labels.hostErrors.WORKSPACE_UNTRUSTED)).toBeNull();
+  });
+
   it("says the graph is bounded when Core pruned it", async () => {
     bridge.contextGraph.mockResolvedValue(graph(1, { prunedThrough: 40 }));
     render(<ContextInspector sessionId="s1" events={[]} labels={labels} />);

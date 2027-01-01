@@ -1,6 +1,7 @@
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentCatalog } from "./useAgentCatalog";
+import { useProjectTrust } from "./useProjectTrust";
 import { AGENT_LIMITS } from "../agent-catalog";
 import { useAgentSelection } from "./useAgentSelection";
 import { useComposerAgents } from "./useComposerAgents";
@@ -211,6 +212,126 @@ describe("useAgentCatalog", () => {
     });
     expect(mocks.agents).toHaveBeenCalledTimes(2);
     expect(result.current.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "explore"]);
+  });
+
+  it.each(["save", "remove"] as const)("a late %s keeps the new workspace visible and reconciles the global edit there", async (operation) => {
+    const a = { ...catalog([entry({ id: "project-a" })]), globalDigest: "before" };
+    const b = { ...catalog([entry({ id: "project-b" })]), globalDigest: "before" };
+    const freshB = { ...b, globalDigest: "after" };
+    const responseA = { ...a, globalDigest: "after" };
+    let finishWrite!: (value: AgentCatalog) => void;
+    let finishRead!: (value: AgentCatalog) => void;
+    mocks.agents.mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+      .mockReturnValueOnce(new Promise<AgentCatalog>(resolve => { finishRead = resolve; }));
+    const write = operation === "save" ? mocks.saveAgent : mocks.deleteAgent;
+    write.mockReturnValueOnce(new Promise<AgentCatalog>(resolve => { finishWrite = resolve; }));
+    const { result, rerender } = renderHook(useAgentCatalog, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a.agents));
+    const pending = operation === "save" ? result.current.save(a.agents[0]) : result.current.remove("project-a");
+    rerender({ workspace: "/b" });
+    await waitFor(() => expect(result.current.agents).toEqual(b.agents));
+    await act(async () => { finishWrite(responseA); await expect(pending).resolves.toEqual(responseA); });
+    expect(result.current.agents).toEqual(b.agents);
+    expect(mocks.agents).toHaveBeenCalledTimes(3);
+    await act(async () => { finishRead(freshB); });
+    expect(result.current.agents).toEqual(b.agents);
+    expect(result.current.globalDigest).toBe("after");
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not adopt a late catalog from an earlier visit to the same path", async () => {
+    const a1 = catalog([entry({ id: "first-a" })]);
+    const b = catalog([entry({ id: "project-b" })]);
+    const a2 = catalog([entry({ id: "reopened-a" })]);
+    const freshA2 = { ...a2, globalDigest: "updated" };
+    let finish!: (value: AgentCatalog) => void;
+    mocks.agents.mockResolvedValueOnce(a1).mockResolvedValueOnce(b).mockResolvedValueOnce(a2).mockResolvedValueOnce(freshA2);
+    mocks.deleteAgent.mockReturnValueOnce(new Promise<AgentCatalog>(resolve => { finish = resolve; }));
+    const { result, rerender } = renderHook(useAgentCatalog, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a1.agents));
+    const pending = result.current.remove("first-a");
+    rerender({ workspace: "/b" });
+    await waitFor(() => expect(result.current.agents).toEqual(b.agents));
+    rerender({ workspace: "/a" });
+    await waitFor(() => expect(result.current.agents).toEqual(a2.agents));
+    await act(async () => { finish(a1); await pending; });
+    expect(result.current.agents).toEqual(a2.agents);
+    expect(result.current.globalDigest).toBe("updated");
+    expect(mocks.deleteAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles a late conflict in the current workspace, never under the previous owner", async () => {
+    const a = catalog([entry({ id: "project-a" })]);
+    const b = catalog([entry({ id: "project-b" })]);
+    const freshB = { ...b, globalDigest: "resolved-b" };
+    let reject!: (err: Error) => void;
+    mocks.agents.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValueOnce(freshB);
+    mocks.saveAgent.mockReturnValueOnce(new Promise<AgentCatalog>((_, fail) => { reject = fail; }));
+    const { result, rerender } = renderHook(useAgentCatalog, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a.agents));
+    const pending = result.current.save(a.agents[0]);
+    rerender({ workspace: "/b" });
+    await waitFor(() => expect(result.current.agents).toEqual(b.agents));
+    await act(async () => {
+      const rejected = expect(pending).rejects.toThrow("config file changed");
+      reject(new Error("config file changed since it was read: /home/lumencortex.json"));
+      await rejected;
+    });
+    expect(result.current.agents).toEqual(b.agents);
+    expect(result.current.globalDigest).toBe("resolved-b");
+    expect(mocks.saveAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("D-02: a delayed trust callback reloads the active workspace, including WORKSPACE_CHANGED", async () => {
+    const a = catalog([entry({ id: "project-a" })]);
+    const b = catalog([entry({ id: "project-b" })]);
+    const freshB = { ...b, globalDigest: "fresh-b" };
+    let finishTrust!: (message: string) => void;
+    const trustWorkspace = vi.fn(() => new Promise<string>(resolve => { finishTrust = resolve; }));
+    mocks.agents.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValueOnce(freshB);
+    const { result, rerender } = renderHook(({ workspace }) => {
+      const current = useAgentCatalog({ workspace });
+      return { ...current, trust: useProjectTrust({ trustWorkspace, reloadAgents: current.reload, setError: vi.fn() }) };
+    }, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a.agents));
+    const pending = result.current.trust.onTrustInline();
+    rerender({ workspace: "/b" });
+    await waitFor(() => expect(result.current.agents).toEqual(b.agents));
+    await act(async () => {
+      finishTrust("WORKSPACE_CHANGED");
+      expect(await pending).toBe("WORKSPACE_CHANGED");
+    });
+    await waitFor(() => expect(result.current.globalDigest).toBe("fresh-b"));
+    expect(result.current.agents).toEqual(b.agents);
+    expect(trustWorkspace).toHaveBeenCalledTimes(1);
+    expect(mocks.agents).toHaveBeenCalledTimes(3);
+  });
+
+  it("D-02: a retained reload callback returns and installs the current catalog", async () => {
+    const a = catalog([entry({ id: "project-a" })]);
+    const b = catalog([entry({ id: "project-b" })]);
+    const freshB = { ...b, globalDigest: "fresh-b" };
+    mocks.agents.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValueOnce(freshB);
+    const { result, rerender } = renderHook(useAgentCatalog, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a.agents));
+    const reload = result.current.reload;
+    rerender({ workspace: "/b" });
+    await waitFor(() => expect(result.current.agents).toEqual(b.agents));
+    await act(async () => { expect(await reload()).toEqual(freshB); });
+    expect(result.current.agents).toEqual(b.agents);
+    expect(result.current.globalDigest).toBe("fresh-b");
+    expect(mocks.agents).toHaveBeenCalledTimes(3);
+  });
+
+  it("D-02: a retained reload callback does not request another catalog after unmount", async () => {
+    const a = catalog([entry({ id: "project-a" })]);
+    mocks.agents.mockResolvedValue(a);
+    const { result, unmount } = renderHook(useAgentCatalog, { initialProps: { workspace: "/a" } });
+    await waitFor(() => expect(result.current.agents).toEqual(a.agents));
+    const reload = result.current.reload;
+    unmount();
+    await expect(reload()).rejects.toThrow("WORKSPACE_CHANGED");
+    expect(mocks.agents).toHaveBeenCalledTimes(1);
   });
 
   it("reads the catalog again after a Save conflict so the next save carries the new digest", async () => {

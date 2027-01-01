@@ -112,8 +112,8 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onConfigChanged: () => void;
   onDaemonRestarted?: () => Promise<void>;
   onTrustWorkspace: () => void;
-  /** Answers "" once the project is trusted, else why it is not: a refused terminal says it in place. */
-  onTrustFromTerminal: () => Promise<string>;
+  /** Answers "" once the project is trusted, else why it is not, for in-place recovery. */
+  onTrustInline: () => Promise<string>;
   onError: (message: string) => void;
   onClearError: () => void;
   onPolicyChange: (value: AgentPolicy) => void;

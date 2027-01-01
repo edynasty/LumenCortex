@@ -16,7 +16,7 @@ export type DirTree = Readonly<TreeState> & {
   setExpanded: (path: string, open: boolean) => void;
   /** Folds every directory. */
   collapseAll: () => void;
-  /** Drops every listing and keeps the open branches; they are read again. */
+  /** Drops every listing, keeps expansion choices and re-reads the visible open branches. */
   refresh: () => void;
 };
 
@@ -61,7 +61,16 @@ export function useDirTree(workspace: string, enabled: boolean, list: (path: str
 
   useEffect(() => {
     if (!enabled) return;
-    const wanted = ["", ...Object.keys(state.expanded).filter((path) => state.expanded[path])];
+    const expanded = state.expanded;
+    // Folding a directory deliberately keeps its descendants' expansion choices. They are
+    // not open branches from the root, though: after a refresh, read them only on reopening.
+    const wanted = ["", ...Object.keys(expanded).filter((path) => {
+      if (!path || !expanded[path]) return false;
+      for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
+        if (!expanded[path.slice(0, slash)]) return false;
+      }
+      return true;
+    })];
     for (const path of wanted) {
       if (!state.listings[path] && !state.loading[path] && !state.errors[path]) void load(path);
     }

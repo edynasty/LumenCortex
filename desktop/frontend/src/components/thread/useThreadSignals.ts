@@ -22,7 +22,7 @@ export type ThreadSignals = {
   times: RunTimes;
 };
 
-export function useThreadSignals(sessionId: string, running: boolean, events: readonly RuntimeEvent[]): ThreadSignals {
+export function useThreadSignals(sessionId: string, running: boolean, events: readonly RuntimeEvent[], activeRunId?: string): ThreadSignals {
   const [checks, setChecks] = useState<ChecksInfo>();
   const [hub, setHub] = useState<HubView>();
   const [reads, setReads] = useState(0);
@@ -78,6 +78,6 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
     times,
     tool: running ? currentTool(events, sessionId) : undefined,
     checks: checkTally(checks),
-    usage: usageFromEvents(events, sessionId) ?? usageFromHub(hub, sessionId),
-  }), [times, running, events, sessionId, checks, hub]);
+    usage: running && !activeRunId ? undefined : usageFromEvents(events, sessionId, activeRunId) ?? usageFromHub(hub, sessionId, activeRunId),
+  }), [times, running, events, sessionId, checks, hub, activeRunId]);
 }

@@ -76,6 +76,44 @@ describe("ExplorerView", () => {
     expect(folder()).toHaveFocus();
   });
 
+  it("D-06: refresh rereads visible open branches and defers remembered descendants of folded folders", async () => {
+    const listings: Record<string, DirListing> = {
+      "": { path: "", truncated: false, entries: [
+        { name: "src", path: "src", kind: "dir", size: 0 },
+        { name: "docs", path: "docs", kind: "dir", size: 0 },
+      ] },
+      src: { path: "src", truncated: false, entries: [{ name: "deep", path: "src/deep", kind: "dir", size: 0 }] },
+      "src/deep": { path: "src/deep", truncated: false, entries: [{ name: "old.ts", path: "src/deep/old.ts", kind: "file", size: 1 }] },
+      docs: { path: "docs", truncated: false, entries: [{ name: "guide.md", path: "docs/guide.md", kind: "file", size: 1 }] },
+    };
+    mocks.listDir.mockImplementation(async (path: string) => listings[path]);
+    render(view(true, "src/deep/old.ts"));
+    await flush();
+    expect(screen.getByTitle("src/deep/old.ts")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("docs"));
+    await flush();
+    expect(screen.getByTitle("docs/guide.md")).toBeInTheDocument();
+    fireEvent.click(folder());
+    expect(folder()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTitle("src/deep/old.ts")).toBeNull();
+
+    mocks.listDir.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: labels.filesRefresh }));
+    await flush();
+    expect(mocks.listDir.mock.calls).toEqual([[""], ["docs"]]);
+    expect(screen.getByTitle("docs/guide.md")).toBeInTheDocument();
+    expect(folder()).toHaveAttribute("aria-expanded", "false");
+
+    // The hidden listing is read on reopening, not cached by an eager hidden refresh.
+    listings["src/deep"] = { path: "src/deep", truncated: false, entries: [{ name: "fresh.ts", path: "src/deep/fresh.ts", kind: "file", size: 1 }] };
+    fireEvent.click(folder());
+    await flush();
+    expect(mocks.listDir.mock.calls).toEqual([[""], ["docs"], ["src"], ["src/deep"]]);
+    expect(screen.getByTitle("src/deep")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTitle("src/deep/fresh.ts")).toBeInTheDocument();
+    expect(screen.queryByTitle("src/deep/old.ts")).toBeNull();
+  });
+
   // INN-TETHER: the tree is the checkout the IDE works on. Another checkout is read from scratch
   // through its own calls; nothing of the previous checkout's tree stays on screen.
   it("reads another checkout's tree through that checkout's calls", async () => {

@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSessionRuntimeState } from "./useSessionRuntimeState";
+import { invalidateSession } from "../../lib/session-invalidation";
 
 const mocks = vi.hoisted(() => ({
   messagePage: vi.fn(),
@@ -32,6 +33,157 @@ describe("useSessionRuntimeState", () => {
     });
   });
 
+  it("shows the initial transcript without waiting for workflow, subagents or checkpoints", async () => {
+    const workflow = deferred<{ status: string }>();
+    const agents = deferred<{ nodes: []; incomplete: boolean }>();
+    const checkpoints = deferred<{ id: string }[]>();
+    mocks.workflowSummary.mockReturnValueOnce(workflow.promise);
+    mocks.subagentTree.mockReturnValueOnce(agents.promise);
+    mocks.sessionCheckpoints.mockReturnValueOnce(checkpoints.promise);
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    expect(result.current.sliceStatus).toEqual({ messages: "ready", workflow: "idle", subagents: "idle", checkpoints: "idle" });
+    await act(async () => workflow.resolve({ status: "waiting_gate" }));
+    expect(result.current.workflowSummary?.status).toBe("waiting_gate");
+    await act(async () => agents.resolve({ nodes: [], incomplete: true }));
+    expect(result.current.subagentsIncomplete).toBe(true);
+    expect(result.current.loadingCheckpoints).toBe(true);
+    await act(async () => checkpoints.resolve([{ id: "saved" }]));
+    expect(result.current.checkpoints).toEqual([{ id: "saved" }]);
+  });
+
+  it("ignores the discarded StrictMode effects while the replacement reads are pending", async () => {
+    const activePage = deferred<typeof page>();
+    const activeCheckpoints = deferred<[]>();
+    mocks.messagePage.mockResolvedValueOnce(page).mockReturnValueOnce(activePage.promise);
+    mocks.sessionCheckpoints.mockRejectedValueOnce("PERMISSION_DENIED: obsolete").mockReturnValueOnce(activeCheckpoints.promise);
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }), { reactStrictMode: true });
+    await waitFor(() => expect(result.current.sliceStatus.workflow).toBe("ready"));
+    expect(result.current.sliceStatus.messages).toBe("idle");
+    expect(result.current.checkpointError).toBeUndefined();
+    expect(result.current.loadingCheckpoints).toBe(true);
+    await act(async () => {
+      activePage.resolve({ messages: [] });
+      activeCheckpoints.resolve([]);
+    });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.sliceStatus.messages).toBe("ready");
+    expect(result.current.sliceStatus.checkpoints).toBe("ready");
+  });
+
+  it("publishes refresh domains immediately but waits for every read and rejects in request order", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const session = deferred<never>();
+    const checkpoints = deferred<[]>();
+    const fresh = [{ ...page.messages[0], seq: 6 }];
+    mocks.getSession.mockReturnValueOnce(session.promise);
+    mocks.messagePage.mockResolvedValueOnce({ messages: fresh });
+    mocks.workflowSummary.mockRejectedValueOnce(new Error("workflow unavailable"));
+    mocks.subagentTree.mockResolvedValueOnce({ nodes: [{ id: "child" }], incomplete: false });
+    mocks.sessionCheckpoints.mockReturnValueOnce(checkpoints.promise);
+    const settled = vi.fn();
+    await act(async () => {
+      void result.current.refreshCurrent().then(() => settled(null), settled);
+    });
+    expect(result.current.messages).toEqual(fresh);
+    expect(result.current.sliceStatus.workflow).toBe("error");
+    expect(result.current.workflowSummary).toBeNull();
+    expect(result.current.subagents).toEqual([{ id: "child" }]);
+    const failure = new Error("session unavailable");
+    await act(async () => session.reject(failure));
+    expect(settled).not.toHaveBeenCalled();
+    await act(async () => checkpoints.resolve([]));
+    expect(settled).toHaveBeenCalledWith(failure);
+  });
+
+  it("keeps a refresh of another session out of the selected thread and skips a late workspace patch after unmount", async () => {
+    const setWorkspaceState = vi.fn();
+    const { result, unmount } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState, setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const session = deferred<{ id: string }>();
+    mocks.getSession.mockReturnValueOnce(session.promise);
+    mocks.messagePage.mockResolvedValueOnce({ messages: [] });
+    mocks.workflowSummary.mockResolvedValueOnce(null);
+    mocks.subagentTree.mockResolvedValueOnce({ nodes: [{ id: "unrelated" }], incomplete: false });
+    mocks.sessionCheckpoints.mockResolvedValueOnce([{ id: "unrelated" }]);
+    let refresh: Promise<void>;
+    await act(async () => { refresh = result.current.refreshCurrent("session-2"); });
+    expect(result.current.messages).toEqual(page.messages);
+    expect(result.current.workflowSummary?.currentAction).toBe("verify");
+    expect(result.current.subagents).toEqual([]);
+    expect(result.current.checkpoints).toEqual([]);
+    unmount();
+    await act(async () => {
+      session.resolve({ id: "session-2" });
+      await refresh;
+    });
+    expect(setWorkspaceState).not.toHaveBeenCalled();
+  });
+
+  it("updates the tail and workflow independently without letting an older summary replace a fresh one", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const slowSummary = deferred<{ status: string }>();
+    const slowPage = deferred<typeof page>();
+    const fresh = { ...page.messages[0], seq: 5 };
+    mocks.messagePage.mockResolvedValueOnce({ messages: [fresh] }).mockReturnValueOnce(slowPage.promise);
+    mocks.workflowSummary.mockReturnValueOnce(slowSummary.promise).mockResolvedValueOnce({ status: "waiting_gate" });
+    await act(async () => invalidateSession("session-1"));
+    expect(result.current.messages).toEqual([...page.messages, fresh]);
+    await act(async () => invalidateSession("session-1"));
+    expect(result.current.workflowSummary?.status).toBe("waiting_gate");
+    await act(async () => {
+      slowSummary.resolve({ status: "obsolete" });
+      slowPage.reject(new Error("offline"));
+    });
+    expect(result.current.workflowSummary?.status).toBe("waiting_gate");
+    expect(result.current.messages).toEqual([...page.messages, fresh]);
+  });
+
+  it("keeps the recovered final reply when pagination finishes before the tail", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const tail = deferred<typeof page>();
+    const older = { ...page.messages[0], seq: 3 };
+    const final = { ...page.messages[0], seq: 5, json: { content: "finished" } };
+    mocks.messagePage.mockReturnValueOnce(tail.promise).mockResolvedValueOnce({ messages: [older] });
+    act(() => invalidateSession("session-1"));
+    await act(async () => result.current.loadOlder());
+    expect(result.current.messages[0]).toEqual(older);
+    await act(async () => tail.resolve({ messages: [...page.messages, final] }));
+    expect(result.current.messages).toEqual([older, ...page.messages, final]);
+    expect(result.current.atLatest).toBe(true);
+  });
+
+  it("leaves the missing rows reachable after a watch outage longer than a page", async () => {
+    const rows = Array.from({ length: 201 }, (_, seq) => ({ ...page.messages[0], seq }));
+    mocks.messagePage.mockResolvedValueOnce({ messages: rows.slice(0, 100) })
+      .mockResolvedValueOnce({ messages: rows.slice(101) })
+      .mockImplementation(async (_id, before, limit) => ({ messages: rows.slice(Math.max(0, before - limit), before) }));
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages.at(-1)?.seq).toBe(99));
+    await act(async () => invalidateSession("session-1"));
+    expect(result.current.messages[0].seq).toBe(101);
+    await act(async () => result.current.loadOlder());
+    await act(async () => result.current.loadOlder());
+    expect(result.current.messages).toEqual(rows);
+  });
+
   it("refreshes external transcripts from durable messages without reading native workflow or delegation state", async () => {
     const { result } = renderHook(() => useSessionRuntimeState({
       selectedSessionId: "session-1", external: true, setWorkspaceState: vi.fn(), setError: vi.fn(),
@@ -57,6 +209,22 @@ describe("useSessionRuntimeState", () => {
     }));
     expect(result.current.messages.at(-1)).toEqual(user);
     expect(mocks.workflowSummary).not.toHaveBeenCalled();
+  });
+
+  it.each(["invalidation", "run.stopped"])("recovers a missed tool result and gate after %s", async (type) => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const tool = { sessionId: "session-1", seq: 5, role: "tool", json: { content: "thread read" } };
+    mocks.messagePage.mockResolvedValue({ messages: [...page.messages, tool] });
+    mocks.workflowSummary.mockResolvedValue({ status: "waiting_gate" });
+    await act(async () => {
+      if (type === "invalidation") invalidateSession("session-1");
+      else result.current.handleRuntimeEvent({ type, seq: 2, sessionId: "session-1", at: "2026-09-22T03:00:01Z" });
+    });
+    expect(result.current.messages.at(-1)).toEqual(tool);
+    expect(result.current.workflowSummary).toEqual({ status: "waiting_gate" });
   });
 
   it("loads bounded runtime state for the selected session", async () => {
@@ -347,6 +515,67 @@ describe("useSessionRuntimeState across a thread switch", () => {
     );
     return { ...hook, setError };
   }
+
+  it("never revives a failed transcript with a delayed history page", async () => {
+    const pending = deferred<typeof pageA>();
+    const { result } = await arrange(pending);
+    let older: Promise<void>;
+    act(() => { older = result.current.loadOlder(); });
+    const failure = new Error("new page unavailable");
+    mocks.messagePage.mockRejectedValueOnce(failure);
+    await act(async () => { await expect(result.current.refreshCurrent()).rejects.toBe(failure); });
+    expect(result.current.sliceStatus.messages).toBe("error");
+    expect(result.current.loadingOlder).toBe(false);
+    await act(async () => {
+      pending.resolve(olderA);
+      await older;
+    });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.sliceStatus.messages).toBe("error");
+  });
+
+  it("does not prepend superseded history after jumping to the latest page", async () => {
+    const pending = deferred<typeof pageA>();
+    const { result } = await arrange(pending);
+    let older: Promise<void>;
+    act(() => { older = result.current.loadOlder(); });
+    const latest = { messages: [{ ...pageA.messages[0], seq: 10 }] };
+    mocks.messagePage.mockResolvedValueOnce(latest);
+    await act(async () => result.current.jumpToLatest());
+    await act(async () => {
+      pending.resolve(olderA);
+      await older;
+    });
+    expect(result.current.messages).toEqual(latest.messages);
+    expect(result.current.atLatest).toBe(true);
+    expect(result.current.loadingOlder).toBe(false);
+  });
+
+  it("keeps the jump spinner and reports only the current failure when pagination overlaps", async () => {
+    const pending = deferred<typeof pageA>();
+    const jump = deferred<typeof pageA>();
+    const { result, setError } = await arrange(pending);
+    let older: Promise<void>;
+    let latest: Promise<void>;
+    act(() => {
+      older = result.current.loadOlder();
+      mocks.messagePage.mockReturnValueOnce(jump.promise);
+      latest = result.current.jumpToLatest();
+    });
+    await act(async () => {
+      pending.reject(new Error("obsolete history error"));
+      await older;
+    });
+    expect(result.current.loadingOlder).toBe(true);
+    expect(setError).not.toHaveBeenCalled();
+    await act(async () => {
+      jump.reject(new Error("cannot jump"));
+      await latest;
+    });
+    expect(result.current.loadingOlder).toBe(false);
+    expect(setError).toHaveBeenCalledWith("Error: cannot jump");
+    expect(result.current.messages).toEqual(pageA.messages);
+  });
 
   it("keeps the new thread's messages when a refresh of the previous thread resolves late", async () => {
     const pending = deferred<typeof pageA>();

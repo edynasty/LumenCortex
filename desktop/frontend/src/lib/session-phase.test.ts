@@ -41,15 +41,19 @@ describe("sessionPhase", () => {
 });
 
 describe("reviewReady", () => {
-  it("passes Core's value on for the known statuses that have run", () => {
-    expect(reviewReady(true, "completed")).toBe(true);
-    expect(reviewReady(true, "interrupted")).toBe(true);
-    expect(reviewReady(false, "completed")).toBe(false);
+  const ready = { state: { resolution: { state: "open" } }, readyForReview: true };
+
+  it.each(TABLE)("requires a completed run (status: %s, run here: %s)", (status, activeHere, phase) => {
+    expect(reviewReady(ready, status, activeHere)).toBe(phase === "completed");
   });
 
-  it("never says ready for a session not started or in a status this build does not know", () => {
-    expect(reviewReady(true, "created")).toBe(false);
-    expect(reviewReady(true, "paused_v2")).toBe(false);
-    expect(reviewReady(true, undefined)).toBe(false);
+  it("does not carry review readiness into a new local run or infer it without Core's approval", () => {
+    expect(reviewReady(ready, "completed", true)).toBe(false);
+    expect(reviewReady({ ...ready, readyForReview: false }, "completed", false)).toBe(false);
+    expect(reviewReady(null, "completed", false)).toBe(false);
+  });
+
+  it.each(["done", "dropped", "future_state"])("never treats a %s objective as open", (state) => {
+    expect(reviewReady({ ...ready, state: { resolution: { state } } }, "completed", false)).toBe(false);
   });
 });

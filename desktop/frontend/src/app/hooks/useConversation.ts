@@ -41,7 +41,7 @@ type Options = {
   config: ConfigState;
   catalog: AgentCatalogController;
   drafts: ComposerDrafts;
-  /** The window's ⌘L quotes, kept per target under the same key as the draft (CP-F03). */
+  /** The window's ⌘L quotes, keyed by thread id or new conversation target (CP-F03). */
   quoteStore: ComposerQuotes;
   /** The window's permission and remembered model (useComposerPreferences). */
   policy: AgentPolicy;
@@ -79,7 +79,7 @@ export function useConversation(options: Options) {
   );
 
   const draftKey = sessionId || options.newDraftKey;
-  const [goal, setGoal] = useComposerDraft(options.drafts, draftKey);
+  const [goal, setGoal] = useComposerDraft(options.drafts, workspace, sessionId, options.newDraftKey);
   const attachments = useContextAttachments({ workspace, workspaceGeneration, sessionId, setError });
   const quotes = useEditorSelectionQuotes(options.quoteStore, draftKey);
   const [chosenRuntime, setRuntimeKind] = useState<RuntimeKind>("local");

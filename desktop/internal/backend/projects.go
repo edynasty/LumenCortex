@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
-	"github.com/edynasty/LumenCortex/hostclient"
 )
 
 const (
@@ -39,6 +38,8 @@ type ProjectState struct {
 	Unseen []string `json:"unseen,omitempty"`
 	// Error is why the project could not be read. State then holds nothing.
 	Error string `json:"error,omitempty"`
+	// Unchanged is local to the polling loop. Only a complete cached read sets it.
+	Unchanged bool `json:"-"`
 }
 
 // RunStep is the last tool call a run started: the tool and what it acts on, as Core masks it.
@@ -69,12 +70,10 @@ type Project struct {
 	r    *Runtime
 	path string
 
-	host *hostAdapter // nil while the project is not attached
-	root string       // Core's canonical path of the attached folder
-	// attachment names the daemon instance last used even while nothing is attached.
+	host       *hostAdapter // nil while the project is not attached
+	root       string       // Core's canonical path of the attached folder
 	attachment daemonAttachment
-	// lost is the workspace.open whose answer did not arrive. It may have attached the project.
-	lost *hostapi.IPCCommandMeta
+	lost       pendingOpen
 	// waiting are the workflows ProjectState.Gates was made of: an approval names the state it was shown in.
 	waiting map[string]*WorkflowSummary
 	// Only complete reads on this attachment may satisfy an idle poll.
@@ -104,15 +103,25 @@ func NoProjectDir() (string, error) {
 // daemon.
 func (p *Project) Read(ctx context.Context, asked bool) (ProjectState, error) {
 	out := ProjectState{Path: p.path}
-	if err := p.attach(ctx, asked); err != nil {
-		return out, err
+	stale := p.r.daemon.current()
+	err := p.attach(ctx, asked)
+	if err == nil {
+		out, err = p.readState(ctx, asked)
+		if isHostCode(err, hostapi.CodeNotFound) {
+			// Another client closed the workspace, and this attachment with it.
+			p.host, p.attachment = nil, daemonAttachment{}
+			if err = p.attach(ctx, asked); err == nil {
+				return p.readState(ctx, asked)
+			}
+		}
 	}
-	out, err := p.readState(ctx, asked)
-	if isHostCode(err, hostapi.CodeNotFound) {
-		// Another client closed it in the daemon, and this attachment with it.
-		p.host = nil
-		if err = p.attach(ctx, asked); err == nil {
-			return p.readState(ctx, asked)
+	if isHostCode(err, hostapi.CodeNotAuthenticated) {
+		// Either the health call or a read after a cached probe can fail.
+		// Only retry the read; never repeat a write across identities.
+		if err = p.r.daemon.refreshIdentity(ctx, stale); err == nil {
+			if err = p.attach(ctx, asked); err == nil {
+				return p.readState(ctx, asked)
+			}
 		}
 	}
 	return out, err
@@ -131,7 +140,9 @@ func (p *Project) readState(ctx context.Context, asked bool) (ProjectState, erro
 	}
 	if !asked && previous != "" && view.StateRevision == previous {
 		p.stateRevision = previous
-		return p.state, nil
+		cached := p.state
+		cached.Unchanged = true
+		return cached, nil
 	}
 	state, err := p.host.stateFromView(ctx, projectSessionRows, view)
 	if err != nil {
@@ -306,23 +317,15 @@ func (h *hostAdapter) runStep(ctx context.Context, sessionID string) (RunStep, e
 
 // attach makes p.host the Host client of the folder p.path leads to, in the daemon that runs now.
 func (p *Project) attach(ctx context.Context, asked bool) error {
-	connect := p.r.daemon.live
-	if asked {
-		connect = p.r.daemon.client
-	}
-	control, endpoint, err := connect(ctx)
+	peer, err := p.r.daemon.workspacePeer(ctx, asked)
 	if err != nil {
 		return err
 	}
-	if p.attachment.ServerInstanceID != endpoint.ServerInstanceID {
-		// What an earlier daemon had attached ended with it.
-		p.host, p.lost, p.attachment = nil, nil, daemonAttachment{ServerInstanceID: endpoint.ServerInstanceID}
-	}
 	if p.host != nil {
-		if sameDirectory(p.path, p.root) {
+		if peer.owns(p.attachment) && sameDirectory(p.path, p.root) {
 			return nil
 		}
-		p.release(ctx) // the path leads to another folder now, or to none
+		p.release(ctx, peer.instance)
 	}
 	// Looked at here, so a folder that is gone does not cost the daemon a receipt at every read.
 	info, err := os.Stat(p.path)
@@ -334,20 +337,17 @@ func (p *Project) attach(ctx context.Context, asked bool) error {
 	}
 	// An open that has begun is left to end: cut off, it would only have to start over.
 	ctx = context.WithoutCancel(ctx)
-	view, err := p.settleLost(ctx, control)
+	view, err := p.r.settleLost(ctx, &p.lost, peer, p.path)
 	if err == nil && view.AttachmentID == "" {
-		command := newCommandMeta(control, "project-open")
-		view, err = control.WorkspaceOpen(hostclient.WithCommand(ctx, command), hostapi.WorkspaceOpenRequest{Path: p.path})
-		if e, ok := hostapi.AsError(err); ok && e.Retry == hostapi.RetryAfterReconcile {
-			p.lost = &command
-		}
+		view, err = p.lost.open(ctx, peer, p.path, "project-open")
 	}
 	if err != nil {
 		return err
 	}
-	p.hold(view)
-	if p.host, err = openDaemonHostAdapter(ctx, p.r.daemon, view.Workspace); err != nil {
-		p.release(ctx)
+	p.root, p.attachment = view.Workspace.Path, peer.attachment(view)
+	p.state, p.stateRevision, p.waiting = ProjectState{}, "", nil
+	if p.host, err = openDaemonHostAdapter(ctx, p.r.daemon, peer, view.Workspace); err != nil {
+		p.release(ctx, peer.instance)
 		return err
 	}
 	if !sameDirectory(p.path, p.root) {
@@ -356,54 +356,16 @@ func (p *Project) attach(ctx context.Context, asked bool) error {
 	return nil
 }
 
-// settleLost finds out what became of the open whose answer was lost. Sent again under its own identity
-// it answers the attachment it made; a new one would make another and leave that behind for good.
-func (p *Project) settleLost(ctx context.Context, control *hostclient.Client) (hostapi.WorkspaceOpenView, error) {
-	if p.lost == nil {
-		return hostapi.WorkspaceOpenView{}, nil
-	}
-	receipt, err := control.CommandReceipt(ctx, hostapi.ReceiptRequest{CommandNamespace: p.lost.CommandNamespace, CommandID: p.lost.CommandID})
-	switch {
-	case isHostCode(err, hostapi.CodeNotFound), isHostCode(err, hostapi.CodeReconciliationRequired):
-		// It never arrived.
-	case err != nil:
-		return hostapi.WorkspaceOpenView{}, err
-	case receipt.Phase == hostapi.PhaseAdmitted:
-		return hostapi.WorkspaceOpenView{}, errors.New("the project is still being opened")
-	case receipt.Outcome == hostapi.OutcomeSucceeded:
-		view, err := control.WorkspaceOpen(hostclient.WithCommand(ctx, *p.lost), hostapi.WorkspaceOpenRequest{Path: p.path})
-		if err == nil || isHostCode(err, hostapi.CodeOutcomeUnknown) {
-			p.lost = nil
-		}
-		return view, err
-	}
-	// Refused, or it failed: neither leaves an attachment.
-	p.lost = nil
-	return hostapi.WorkspaceOpenView{}, nil
-}
-
-func (p *Project) hold(view hostapi.WorkspaceOpenView) {
+func (p *Project) release(ctx context.Context, instance string) {
+	p.r.releaseAttachment(ctx, p.attachment, instance)
+	p.host, p.root, p.attachment = nil, "", daemonAttachment{}
 	p.state, p.stateRevision, p.waiting = ProjectState{}, "", nil
-	p.root = view.Workspace.Path
-	p.attachment.WorkspaceID, p.attachment.AttachmentID, p.attachment.DBIncarnation = view.Workspace.WorkspaceID, view.AttachmentID, view.DBIncarnation
-}
-
-func (p *Project) release(ctx context.Context) {
-	p.r.releaseAttachment(ctx, p.attachment, p.attachment.ServerInstanceID)
-	p.host = nil
-	p.hold(hostapi.WorkspaceOpenView{})
 }
 
 // Release lets the project go within ReleaseTimeout. What runs there keeps running.
 func (p *Project) Release() {
 	ctx, cancel := context.WithTimeout(context.Background(), ReleaseTimeout)
 	defer cancel()
-	control, endpoint, err := p.r.daemon.live(ctx)
-	if err != nil || endpoint.ServerInstanceID != p.attachment.ServerInstanceID {
-		return // the daemon that held it is gone
-	}
-	if view, err := p.settleLost(ctx, control); err == nil && view.AttachmentID != "" {
-		p.hold(view)
-	}
-	p.release(ctx)
+	p.r.releasePendingOpen(ctx, &p.lost)
+	p.release(ctx, p.attachment.ServerInstanceID)
 }

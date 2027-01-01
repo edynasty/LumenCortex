@@ -98,6 +98,28 @@ describe("context-graph-store owner isolation", () => {
     expect(focus.result.current).toBeNull();
   });
 
+  it("invalidates cached and pending snapshots across trust changes in the same project generation", async () => {
+    const late = deferred();
+    bridge.contextGraph.mockResolvedValueOnce(graph("private")).mockReturnValueOnce(late.promise).mockResolvedValueOnce(graph("new"));
+    const view = renderHook(({ trusted }) => {
+      useContextGraphOwner("/a", 1, trusted);
+      return useContextGraph("s1");
+    }, { initialProps: { trusted: true } });
+    await settle();
+    expect(revision("s1")).toBe("private");
+    act(() => { void view.result.current.load(); });
+    await settle();
+    view.rerender({ trusted: false });
+    expect(view.result.current.graph).toBeUndefined();
+    await act(() => view.result.current.load());
+    expect(bridge.contextGraph).toHaveBeenCalledTimes(2);
+    view.rerender({ trusted: true });
+    await settle();
+    late.resolve(graph("old"));
+    await settle();
+    expect(view.result.current.graph).toEqual(graph("new"));
+  });
+
   it("asks the first read of a newly opened owner for that owner, never for the previous one", async () => {
     bridge.contextGraph.mockImplementation(async () => graph(`read-${bridge.contextGraph.mock.calls.length}`));
     const view = renderHook(({ workspace, generation }) => {

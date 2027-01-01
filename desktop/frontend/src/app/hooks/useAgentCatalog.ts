@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { coreErrorKey } from "../../lib/core-errors";
 import { AGENT_LIMITS, builtinAgents } from "../agent-catalog";
@@ -60,6 +60,14 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
     }
   }, [workspace]);
 
+  // A mutation can outlive its originating workspace (including A → B → A). Publish only
+  // to the committed reader that initiated it, never to a later attachment with the same path.
+  const activeReader = useRef<typeof fetchCatalog>();
+  useLayoutEffect(() => {
+    activeReader.current = fetchCatalog;
+    return () => { activeReader.current = undefined; ++request.current; };
+  }, [fetchCatalog]);
+
   useEffect(() => {
     setLoading(true);
     fetchCatalog().catch(() => undefined);
@@ -69,38 +77,35 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
   // previous project's agents are neither shown nor sent.
   const catalog = loaded && loaded.workspace === workspace ? loaded.catalog : BUILTIN_CATALOG;
 
-  const save = useCallback(async (agent: AgentEntry) => {
+  const mutate = useCallback(async (write: () => Promise<AgentCatalog>) => {
     try {
-      const next = await bridge.saveAgent(catalog.globalDigest, agent);
-      setLoaded({ workspace, catalog: next });
+      const next = await write();
+      if (activeReader.current === fetchCatalog) setLoaded({ workspace, catalog: next });
+      // Global edits matter to the new project too, but the result is merged for the old one.
+      else void activeReader.current?.().catch(() => undefined);
       return next;
     } catch (failure) {
-      // The file changed under us. Read it again so the page shows the new content and the next
-      // Save carries the current digest, then let the caller show the conflict copy.
       const message = failure instanceof Error ? failure.message : String(failure);
-      if (coreErrorKey(message) === "conflict") await fetchCatalog().catch(() => undefined);
+      if (coreErrorKey(message) === "conflict") await activeReader.current?.().catch(() => undefined);
       throw failure;
     }
-  }, [catalog.globalDigest, fetchCatalog, workspace]);
+  }, [fetchCatalog, workspace]);
 
-  const remove = useCallback(async (id: string) => {
-    try {
-      const next = await bridge.deleteAgent(catalog.globalDigest, id);
-      setLoaded({ workspace, catalog: next });
-      return next;
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      if (coreErrorKey(message) === "conflict") await fetchCatalog().catch(() => undefined);
-      throw failure;
-    }
-  }, [catalog.globalDigest, fetchCatalog, workspace]);
+  const save = useCallback((agent: AgentEntry) => mutate(() => bridge.saveAgent(catalog.globalDigest, agent)),
+    [catalog.globalDigest, mutate]);
+  const remove = useCallback((id: string) => mutate(() => bridge.deleteAgent(catalog.globalDigest, id)),
+    [catalog.globalDigest, mutate]);
 
   const presets = useCallback(async () => bridge.agentPresets(), []);
 
+  // Callers can finish a trust/config edit long after their render's workspace has gone away.
+  // Resolve the reader at invocation time; there is no attachment to read after unmount.
   const reload = useCallback(async () => {
+    const read = activeReader.current;
+    if (!read) throw new Error("WORKSPACE_CHANGED");
     setLoading(true);
-    return fetchCatalog();
-  }, [fetchCatalog]);
+    return read();
+  }, []);
 
   return {
     agents: catalog.agents,

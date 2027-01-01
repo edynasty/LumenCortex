@@ -56,17 +56,45 @@ jobs:
           npm ci
           npx playwright install chromium
       - name: Check exact tag with visual QA, package and verify (ad-hoc Universal)
-        run: scripts/release-candidate.sh --mode release --signing ad-hoc --arch universal
+        env:
+          LCX_UPDATE_PUBLIC_KEY: ${{ vars.LCX_UPDATE_PUBLIC_KEY }}
+          LCX_UPDATE_PRIVATE_KEY: ${{ secrets.LCX_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${LCX_UPDATE_PUBLIC_KEY:-}" || -n "${LCX_UPDATE_PRIVATE_KEY:-}" ]]; then
+            [[ -n "${LCX_UPDATE_PUBLIC_KEY:-}" && -n "${LCX_UPDATE_PRIVATE_KEY:-}" ]] || {
+              echo "both LCX_UPDATE_PUBLIC_KEY (variable) and LCX_UPDATE_PRIVATE_KEY (secret) are required" >&2
+              exit 1
+            }
+            key_file="$(mktemp "${RUNNER_TEMP}/lcx-update-key.XXXXXX")"
+            trap 'rm -f "$key_file"' EXIT
+            chmod 600 "$key_file"
+            printf '%s\n' "$LCX_UPDATE_PRIVATE_KEY" > "$key_file"
+            unset LCX_UPDATE_PRIVATE_KEY
+            LCX_UPDATE_KEY_FILE="$key_file" scripts/release-candidate.sh --mode release --signing ad-hoc --arch universal
+          else
+            scripts/release-candidate.sh --mode release --signing ad-hoc --arch universal
+          fi
       - name: Validate the exact ad-hoc publication set
         shell: bash
         env:
           VERSION: ${{ steps.source.outputs.version }}
+          LCX_UPDATE_PUBLIC_KEY: ${{ vars.LCX_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           cd "build/releases/$VERSION"
           shasum -a 256 -c SHA256SUMS
           /usr/bin/python3 -I -B ../../../scripts/release-signing.py publish-adhoc "$VERSION" "$GITHUB_SHA"
+          if [[ -n "${LCX_UPDATE_PUBLIC_KEY:-}" ]]; then
+            /usr/bin/python3 -I -B - <<'PY'
+          import json
+          with open("manifest.json", encoding="utf-8") as f:
+              m = json.load(f)
+          assert isinstance(m.get("update"), str) and m["update"], "missing signed update payload in manifest.json"
+          assert isinstance(m.get("updateSignature"), str) and m["updateSignature"], "missing updateSignature in manifest.json"
+          PY
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true

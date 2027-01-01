@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import { fakeEndpoint } from "../../test/fake-endpoint";
@@ -73,6 +73,30 @@ describe("useCheckoutStatus", () => {
     expect(result.current.stale).toBe(false);
   });
 
+  it("D-04: a started status read cannot publish its answer after switching checkout", async () => {
+    const { promise, resolve } = Promise.withResolvers<GitStatus>();
+    mocks.worktreeStatus.mockReturnValueOnce(promise);
+    mocks.gitStatus.mockResolvedValueOnce({ files: [] });
+    const { result, rerender } = setup("/repo", WORKTREE);
+    await waitFor(() => expect(mocks.worktreeStatus).toHaveBeenCalledOnce());
+    rerender({ workspace: "/repo", endpoint: PROJECT });
+    await waitFor(() => expect(result.current.status).toEqual({ files: [] }));
+    const revision = result.current.revision;
+    await act(async () => { resolve(ONE_CHANGE); });
+    expect(result.current.status).toEqual({ files: [] });
+    expect(result.current.revision).toBe(revision);
+  });
+
+  it("D-04: does not read the endpoint from a refresh retained after unmount", async () => {
+    mocks.gitStatus.mockResolvedValue(ONE_CHANGE);
+    const { result, unmount } = setup();
+    await waitFor(() => expect(result.current.status).toEqual(ONE_CHANGE));
+    const refresh = result.current.refresh;
+    unmount();
+    await act(async () => { await refresh(); });
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(1);
+  });
+
   // INN-TETHER: another checkout of the same project starts empty and is read through its own calls,
   // so the project checkout's changes never show as the worktree's (or the reverse).
   it("reads another checkout through its calls and never shows the previous checkout's status", async () => {
@@ -120,6 +144,32 @@ describe("ScmView over a stale status", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(labels.scmCheckoutReadError);
     expect(document.querySelector(".ide-scm-stale")).toBeNull();
     expect(screen.queryByRole("textbox", { name: labels.commitPlaceholder })).toBeNull();
+  });
+
+  it("D-04: a late Stage settlement refreshes the checkout in front, not the original worktree", async () => {
+    const projectChange = { files: [{ path: "project.ts", index: " ", worktree: "M" }] } satisfies GitStatus;
+    const projectRefresh = { files: [{ path: "current.ts", index: " ", worktree: "M" }] } satisfies GitStatus;
+    mocks.gitStatus.mockResolvedValueOnce(projectChange).mockResolvedValueOnce(projectRefresh);
+    mocks.worktreeStatus.mockResolvedValue(ONE_CHANGE);
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    mocks.worktreeStage.mockReturnValueOnce(promise);
+    function View({ endpoint }: { endpoint: CheckoutEndpoint }) {
+      const status = useCheckoutStatus("/repo", endpoint, true);
+      return <ScmView checkout={status} git={endpoint.git} labels={labels} focusRequest={0} activeChange={null} onOpenChange={() => {}} onOpenFile={() => {}} />;
+    }
+    const { rerender } = render(<View endpoint={WORKTREE} />);
+    await screen.findByTitle("src/a.ts");
+    await act(async () => screen.getAllByRole("button", { name: labels.stage })[0].click());
+    expect(mocks.worktreeStage).toHaveBeenCalledExactlyOnceWith("src/a.ts");
+
+    rerender(<View endpoint={PROJECT} />);
+    await screen.findByTitle("project.ts");
+    await act(async () => { resolve({ ok: true }); });
+    expect(mocks.worktreeStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTitle("src/a.ts")).toBeNull();
+    expect(screen.getByTitle("current.ts")).toBeInTheDocument();
+    expect(mocks.worktreeStage).toHaveBeenCalledTimes(1);
   });
 
   // The checkout the command center names is the one Stage writes to.

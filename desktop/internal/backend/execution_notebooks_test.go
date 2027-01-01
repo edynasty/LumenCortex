@@ -85,6 +85,26 @@ func TestExecutionNotebookCRUDAndPersistence(t *testing.T) {
 	}
 }
 
+func TestNotebookFileReadBound(t *testing.T) {
+	const limit = lcx.ExecutionNotebookMaxImportBytes
+	path := filepath.Join(t.TempDir(), "input.ipynb")
+	atLimit := strings.Repeat("a", limit)
+	if err := os.WriteFile(path, []byte(atLimit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := readNotebookFile(path); err != nil || text != atLimit {
+		t.Fatalf("exactly at the limit: read %d bytes, err=%v", len(text), err)
+	}
+	// This is what the descriptor can yield even after a successful size check.
+	grown := strings.NewReader(atLimit + "xyz")
+	if text, err := readNotebookData(grown, path); err == nil || text != "" || grown.Len() != 2 {
+		t.Fatalf("oversize: returned=%d unread=%d err=%v", len(text), grown.Len(), err)
+	}
+	if text, err := readNotebookFile(os.DevNull); err == nil || text != "" {
+		t.Fatal("read a device as a notebook")
+	}
+}
+
 func TestExecutionNotebookImportExportFiles(t *testing.T) {
 	r, sessionID := openNotebookRuntime(t)
 	ctx := context.Background()

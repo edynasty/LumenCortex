@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { SearchResult } from "../../types";
 import { fakeEndpoint } from "../../test/fake-endpoint";
@@ -58,6 +58,74 @@ describe("SearchView scope", () => {
     expect(screen.queryByTitle("b.ts")).toBeNull();
   });
 
+});
+
+describe("SearchView query ownership (D-05)", () => {
+  beforeEach(() => {
+    mocks.searchText.mockReset();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+  const el = () => screen.getByRole("textbox", { name: labels.ideSearchPlaceholder });
+  const enter = () => fireEvent.keyDown(el(), { key: "Enter" });
+  const type = (value: string) => fireEvent.change(el(), { target: { value } });
+  const debounce = () => act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+  it("D-05: shortening a completed query clears its old results and needs Enter for one character", async () => {
+    mocks.searchText.mockResolvedValueOnce(answer("old.ts")).mockResolvedValueOnce(answer("one.ts"));
+    render(view(""));
+    type("xy");
+    await debounce();
+    expect(screen.getByTitle("old.ts")).toBeInTheDocument();
+    type("x");
+    expect(screen.queryByTitle("old.ts")).toBeNull();
+    await debounce();
+    expect(mocks.searchText).toHaveBeenCalledTimes(1);
+    await act(async () => { enter(); });
+    expect(mocks.searchText).toHaveBeenLastCalledWith("x", "", 500);
+    expect(screen.getByTitle("one.ts")).toBeInTheDocument();
+  });
+
+  it("D-05: a pending query cannot install its result while the next query is debouncing", async () => {
+    const { promise, resolve } = Promise.withResolvers<SearchResult>();
+    mocks.searchText.mockReturnValueOnce(promise).mockResolvedValueOnce(answer("new.ts"));
+    render(view(""));
+    type("old");
+    await debounce();
+    type("new");
+    await act(async () => { resolve(answer("old.ts")); });
+    expect(screen.queryByTitle("old.ts")).toBeNull();
+    expect(mocks.searchText).toHaveBeenCalledTimes(1);
+    await debounce();
+    expect(mocks.searchText).toHaveBeenLastCalledWith("new", "", 500);
+    expect(screen.getByTitle("new.ts")).toBeInTheDocument();
+  });
+
+  it.each(["Enter", "refresh"] as const)("D-05: explicit %s consumes a pending typed search", async (action) => {
+    mocks.searchText.mockResolvedValue(answer("a.ts"));
+    render(view("src"));
+    type("word");
+    await act(async () => {
+      if (action === "Enter") enter();
+      else fireEvent.click(screen.getByRole("button", { name: labels.filesRefresh }));
+    });
+    expect(mocks.searchText).toHaveBeenCalledExactlyOnceWith("word", "src", 500);
+    await debounce();
+    expect(mocks.searchText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTitle("a.ts")).toBeInTheDocument();
+  });
+
+  it("D-05: whitespace-only edits preserve the normalized query without repeating the search", async () => {
+    mocks.searchText.mockResolvedValue(answer("a.ts"));
+    render(view(""));
+    type("word");
+    await debounce();
+    expect(mocks.searchText).toHaveBeenCalledExactlyOnceWith("word", "", 500);
+    type("  word  ");
+    expect(screen.getByTitle("a.ts")).toBeInTheDocument();
+    await debounce();
+    expect(mocks.searchText).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SearchView clearing (CP-F09)", () => {

@@ -38,7 +38,9 @@ type Props = {
   running: boolean;
   busy: boolean;
   settled: boolean;
-  /** The kind of the failure's cause, or the status word where Core gives none. */
+  /** Core's review hint for an open objective, shown only with the latest completed answer. */
+  reviewLabel?: string;
+  /** The localized cause, or the status word for a failure without a cause. */
   failureHeadline: string;
   checks?: CheckTally;
   /** What the turn took and changed, each only when it is known. */
@@ -59,7 +61,7 @@ type Props = {
  * or an interruption with its cause and Retry. The final answer is printed only when it is not a reply
  * already on screen (thread-outcome.ts, CP-F01).
  */
-export function ThreadOutcome({ session, messages, historical = false, running, busy, settled, failureHeadline, checks, ms, usage, files = 0, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: Props) {
+export function ThreadOutcome({ session, messages, historical = false, running, busy, settled, reviewLabel, failureHeadline, checks, ms, usage, files = 0, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: Props) {
   const words = useContext(ThreadCopyContext);
   if (running) return null;
   if (session.status === "failed" || session.status === "interrupted") {
@@ -72,7 +74,8 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
       <section className={`block end-block ${failed ? "failure-block" : "interrupted-block"}`} aria-live="polite">
         <Icon name={failed ? "failed" : "interrupted"} size={16} className="block-icon" />
         <div className="end-block-body">
-          <h3>{failed ? failureHeadline || labels.failureTitle : labels.signalInterrupted}</h3>
+          <h3>{failureHeadline || (failed ? labels.failureTitle : labels.signalInterrupted)}</h3>
+          {!failed && failureHeadline && <p>{labels.signalInterrupted}</p>}
           {hint && <p>{hint}</p>}
         </div>
         {retry && (
@@ -92,6 +95,7 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   const checksTone = checks && (checks.satisfied === checks.required ? "is-ok" : "is-open");
   const actions: ReactNode = (
     <>
+      {reviewLabel && <span className="delivery-fact"><Icon name="review" size={12} />{reviewLabel}</span>}
       {facts.map((fact) => <span key={fact} className="delivery-fact">{fact}</span>)}
       {onOpenChanges && (
         <button type="button" className="thread-inline-action" onClick={onOpenChanges}>

@@ -182,7 +182,7 @@ export function LSPSettingsPanel({
         {labels.lspDiagnosticRefresh}
       </button>
 
-      {diagnosticPath.trim() && (
+      {diagnosticPath.trim() && (diagnostics.length > 0 || (diagnosticsState !== "" && diagnosticsState !== "published")) && (
         <div className="lsp-diagnostic-list">
           {diagnosticsState === "not-running" ? (
             <p className="lsp-empty" data-lsp-state="not-running">
@@ -211,9 +211,9 @@ export function LSPSettingsPanel({
                 <p>{item.message}</p>
               </div>
             );
-          }) : (
+          }) : diagnosticsState === "clean" ? (
             <p className="lsp-empty" data-lsp-state="clean">{labels.lspNoDiagnostics}</p>
-          )}
+          ) : null}
         </div>
       )}
     </InspectorSection>

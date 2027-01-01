@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { IMPORT_LIST_LIMIT, type ImportGroup, type ImportSelection } from "../../lib/omp-import";
+import { isWorkspaceUntrusted } from "../../lib/region-error";
 import type { ImportPreview, ImportSource } from "../../types";
 
 export type OmpLoadState = "idle" | "loading" | "ready" | "error";
@@ -15,11 +16,12 @@ type Options = {
   query: string;
   initialSourceId?: string;
   eligible?: readonly string[];
+  onUntrusted: () => void;
 };
 
 // A dialog owns exactly one opening in one workspace. Never retain source handles across openings.
 // The plugin catalog controls eligibility; ImportSources confirms what is actually running now.
-export function useOmpImport({ all, query, initialSourceId = "", eligible }: Options) {
+export function useOmpImport({ all, query, initialSourceId = "", eligible, onUntrusted }: Options) {
   const [sources, setSources] = useState<ImportSource[] | null>(null);
   const [sourcesError, setSourcesError] = useState("");
   const [sourceId, setSourceId] = useState(initialSourceId);
@@ -48,10 +50,14 @@ export function useOmpImport({ all, query, initialSourceId = "", eligible }: Opt
         const available = eligible ? rows.filter(({ id }) => eligible.includes(id)) : rows;
         // A named plugin disappearing must never start another plugin's read on its behalf.
         setSources(initialSourceId && !available.some(({ id }) => id === initialSourceId) ? [] : available);
-      }, (error) => { if (current) setSourcesError(String(error)); });
+      }, (error) => {
+        if (!current) return;
+        if (isWorkspaceUntrusted(error)) onUntrusted();
+        else setSourcesError(String(error));
+      });
     });
     return () => { current = false; };
-  }, [initialSourceId, eligible, reload]);
+  }, [initialSourceId, eligible, reload, onUntrusted]);
 
   const request = useMemo(() => ({
     sources: sourceId ? sources?.filter(({ id }) => id === sourceId) : sources,
@@ -76,6 +82,14 @@ export function useOmpImport({ all, query, initialSourceId = "", eligible }: Opt
           const sessions = await bridge.importSessions(source.id, { all: request.all, query: request.query, limit: IMPORT_LIST_LIMIT });
           group = { source, sessions };
         } catch (error) {
+          if (!current) return;
+          // Trust gates the whole workspace, not an individual plugin. Stop the other workers
+          // before the sheet unmounts so no more queued sources start a read.
+          if (isWorkspaceUntrusted(error)) {
+            current = false;
+            onUntrusted();
+            return;
+          }
           group = { source, sessions: [], error: String(error) };
         }
         if (!current) return;
@@ -90,7 +104,7 @@ export function useOmpImport({ all, query, initialSourceId = "", eligible }: Opt
     const timer = request.query ? window.setTimeout(start, 180) : undefined;
     if (timer === undefined) start();
     return () => { current = false; window.clearTimeout(timer); };
-  }, [request]);
+  }, [request, onUntrusted]);
 
   // A change in scope, source, search or retry invalidates selection and preview together. In
   // particular, opaque handles can be identical across two plugins and are never used alone.
@@ -116,11 +130,12 @@ export function useOmpImport({ all, query, initialSourceId = "", eligible }: Opt
       setPreview(value.source.title || !session.title ? value : { ...value, source: { ...value.source, title: session.title } });
     }, (error) => {
       if (!current) return;
-      if (staleHandle(error)) refreshChangedSource(error);
+      if (isWorkspaceUntrusted(error)) onUntrusted();
+      else if (staleHandle(error)) refreshChangedSource(error);
       else setPreviewError(String(error));
     });
     return () => { current = false; };
-  }, [selection]);
+  }, [selection, onUntrusted]);
 
   async function runImport() {
     if (!selection || !preview || submitting.current || !alive.current) return null;
@@ -136,7 +151,8 @@ export function useOmpImport({ all, query, initialSourceId = "", eligible }: Opt
       // A commit consumes the preview proof even on failure. Refresh before another explicit
       // attempt so a lost receipt can resolve to Open instead of replaying the write.
       if (alive.current) {
-        if (staleHandle(error)) refreshChangedSource(error);
+        if (isWorkspaceUntrusted(error)) onUntrusted();
+        else if (staleHandle(error)) refreshChangedSource(error);
         else {
           select({ ...selection });
           setImportError(String(error));

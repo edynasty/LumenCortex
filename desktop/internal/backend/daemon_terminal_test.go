@@ -96,7 +96,7 @@ func TestDaemonManagedTerminalStartsOnceTheProjectIsTrusted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state, err = f.r.TrustWorkspace(state.GlobalDigest); err != nil || !state.Trusted {
+	if state, err = f.r.TrustWorkspace(state.GlobalDigest, gen); err != nil || !state.Trusted {
 		t.Fatalf("trust: %+v, %v", state, err)
 	}
 	term, err := f.r.StartManagedTerminal(ctx, gen, "", 80, 24)

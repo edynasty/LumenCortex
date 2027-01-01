@@ -218,13 +218,18 @@ func (a *App) WatchSessionEvents(sessionID string) error {
 	var once sync.Once
 	cancelGate := func() { once.Do(func() { close(cancelled) }) }
 	var ownerGen uint64
+	var recovering bool
 	stop, gen, err := a.backend.SubscribeHubEventsOwned(ctx, sessionID, "", 0, func(notice backend.HubEventNotice) {
 		select {
 		case <-ready:
 		case <-cancelled:
 			return
 		}
-		a.emitWatched(ctx, stream, ownerGen, notice.Events)
+		// Re-read after the new tail is established, covering a stop during the gap.
+		if recovering && notice.Opened {
+			notice.Refresh = true
+		}
+		a.emitWatched(ctx, stream, ownerGen, notice)
 	})
 	if err != nil {
 		cancelGate()
@@ -245,6 +250,7 @@ func (a *App) WatchSessionEvents(sessionID string) error {
 		return errors.New("the session event stream was superseded before it could install")
 	}
 	previous := w.stop
+	recovering = previous != nil && w.active == 0 && w.session == sessionID && w.ownerGen == gen
 	w.stop, w.active, w.session, w.ownerGen = wrapped, stream, sessionID, gen
 	w.mu.Unlock()
 	if previous != nil {
@@ -254,12 +260,12 @@ func (a *App) WatchSessionEvents(sessionID string) error {
 	return nil
 }
 
-func (a *App) emitWatched(ctx context.Context, stream, ownerGen uint64, events []backend.HostEvent) {
+func (a *App) emitWatched(ctx context.Context, stream, ownerGen uint64, notice backend.HubEventNotice) {
 	if ctx.Err() != nil || a.isClosed() || a.backend.Generation() != ownerGen {
 		return
 	}
 	w := &a.watch
-	for _, event := range events {
+	for _, event := range notice.Events {
 		w.mu.Lock()
 		if stream == 0 || w.active != stream {
 			w.mu.Unlock()
@@ -274,6 +280,32 @@ func (a *App) emitWatched(ctx context.Context, stream, ownerGen uint64, events [
 			RunID: event.RunID, WorkerID: event.WorkerID, TaskID: event.TaskID, Phase: event.Phase, Data: event.Data,
 		})
 	}
+	if !notice.Closed && !notice.Refresh {
+		return
+	}
+	w.mu.Lock()
+	if stream == 0 || w.active != stream {
+		w.mu.Unlock()
+		return
+	}
+	kind := "watch.refresh"
+	if notice.Closed {
+		// The next watch must replace this stream even for the same session. Leave stop
+		// for the replacement or shutdown: it joins this very delivery goroutine.
+		w.active = 0
+		kind = "watch.closed"
+		if notice.Reset {
+			kind = "watch.resync"
+		}
+	}
+	w.seq++
+	seq := w.seq
+	w.mu.Unlock()
+	// Local invalidation only: a stream closing is not proof the run ended.
+	a.emitRuntimeEvent(ctx, runtimeEvent{
+		WorkspaceGeneration: ownerGen, Seq: seq, At: time.Now().UTC().Format(time.RFC3339Nano),
+		Type: kind, SessionID: notice.SessionID,
+	})
 }
 
 // stopSessionWatchBefore stops a watched-session stream owned by a generation older than newGen and

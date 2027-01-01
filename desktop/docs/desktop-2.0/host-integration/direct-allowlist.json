@@ -560,6 +560,7 @@
       "hostCalls": [
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).DescribeWorkspace",
@@ -2205,6 +2206,7 @@
       "hostCalls": [
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).DescribeWorkspace",
@@ -2287,6 +2289,7 @@
       "hostCalls": [
         "(*hostclient.Client).ActiveRuns",
         "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).DescribeWorkspace",

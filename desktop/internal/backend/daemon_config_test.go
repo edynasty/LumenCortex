@@ -51,7 +51,7 @@ roles: {default: p/a}
 	if err != nil || state.GlobalPath != path || state.Model != "p/a" {
 		t.Fatalf("selected settings: path=%q, model=%q, error=%v", state.GlobalPath, state.Model, err)
 	}
-	trusted, err := f.r.TrustWorkspace(state.GlobalDigest)
+	trusted, err := f.r.TrustWorkspace(state.GlobalDigest, f.r.Generation())
 	if err != nil || !trusted.Trusted || trusted.GlobalPath != path || trusted.GlobalDigest == state.GlobalDigest {
 		t.Fatalf("trust did not update the selected file: %v", err)
 	}
@@ -99,7 +99,7 @@ roles: {default: p/a}
 	if _, err := f.r.SaveToolPermissions(ToolPermissions{Scope: "workspace"}); err == nil {
 		t.Fatal("saved a policy for a closed workspace")
 	}
-	if _, err := f.r.TrustWorkspace(policy.GlobalDigest); err == nil {
+	if _, err := f.r.TrustWorkspace(policy.GlobalDigest, f.r.Generation()); err == nil {
 		t.Fatal("trusted a closed workspace")
 	}
 	if !strings.Contains(before, "# user catalog") || readFile(t, path) != before {

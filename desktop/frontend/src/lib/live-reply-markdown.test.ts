@@ -102,6 +102,36 @@ describe("growBlocks", () => {
     expect(blocksOf(grown).map((token) => token.type)).toEqual(["list"]);
   });
 
+  it("D-07: a last block followed only by whitespace remains in the tail", () => {
+    const text = "## First\n\nText here.\n\n";
+    const grown = growBlocks(NO_BLOCKS, text);
+    expect(grown.closed.map(token => token.raw)).toEqual(["## First\n\n"]);
+    expect(grown.tail.map(token => token.raw)).toEqual(["Text here."]);
+    expect(grown.prefix).toBe("## First\n\n");
+    expect(grown.end).toBe(grown.prefix.length);
+
+    const next = growBlocks(grown, text + "## Next\n\n");
+    expect(next.closed.map(token => token.raw)).toEqual(["## First\n\n", "Text here."]);
+    expect(next.tail.map(token => token.raw)).toEqual(["## Next\n\n"]);
+    expect(next.prefix).toBe("## First\n\nText here.");
+  });
+
+  it("D-07: a long structured arrival closes exactly the earlier blocks and preserves append boundaries", () => {
+    const text = Array.from({ length: 800 }, (_, i) => `## Part ${i}\n\nResult ${i} is ready.\n\n`).join("");
+    const all = visibleBlocks(lexMarkdown(text));
+    expect(all).toHaveLength(1600);
+    const grown = growBlocks(NO_BLOCKS, text);
+    expect(grown.closed).toEqual(all.slice(0, -1));
+    expect(grown.tail).toEqual(all.slice(-1));
+    expect(grown.prefix).toBe(text.slice(0, grown.end));
+
+    const appended = text + "## Next\n\nDone.\n\n";
+    const next = growBlocks(grown, appended);
+    expect(next.closed.slice(0, grown.closed.length)).toEqual(grown.closed);
+    expect(blocksOf(next)).toEqual(visibleBlocks(lexMarkdown(appended)));
+    expect(next.prefix).toBe(appended.slice(0, next.end));
+  });
+
   it("starts over for a text that is not the same one grown", () => {
     const grown = growBlocks(NO_BLOCKS, "one\n\ntwo\n\nthree");
     expect(blocksOf(growBlocks(grown, "other")).map((token) => token.raw)).toEqual(["other"]);

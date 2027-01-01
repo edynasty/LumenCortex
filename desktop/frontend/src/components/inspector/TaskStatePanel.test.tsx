@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { invalidateSession } from "../../lib/session-invalidation";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -145,15 +146,33 @@ describe("TaskStatePanel", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(labels.runningElsewhereError);
   });
 
-  it("says ready for review only once the thread has run: Core's value holds vacuously before the first run", async () => {
+  it("withdraws the review hint as soon as a follow-up starts, even before the durable row changes", async () => {
     mocks.taskState.mockResolvedValue(info({}, { readyForReview: true }));
-    const { rerender } = render(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} sessionStatus="created" />);
-    // Core's view has arrived (its brief is shown) before the absence is checked.
-    await screen.findByDisplayValue("Fix the window");
+    const panel = (status: string, running = false) => (
+      <TaskStatePanel sessionId="s1" running={running} events={[]} labels={labels} sessionStatus={status} />
+    );
+    const { rerender } = render(panel("completed"));
+    expect(await screen.findByText(labels.taskReadyForReview)).toBeInTheDocument();
+    rerender(panel("completed", true));
     expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+    for (const status of ["running", "interrupted", "failed", "waiting_gate", "created", "unknown"]) {
+      rerender(panel(status));
+      expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+    }
+  });
 
-    rerender(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} sessionStatus="completed" />);
-    expect(await screen.findByText(labels.taskReadyForReview)).toBeTruthy();
+  it("withdraws stale readiness after a discarded page and ignores an earlier in-flight read", async () => {
+    const open = info({}, { readyForReview: true });
+    const slow = Promise.withResolvers<TaskStateInfo>();
+    mocks.taskState.mockResolvedValueOnce(open).mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(info({ resolution: { state: "done" } }));
+    render(<TaskStatePanel sessionId="s1" running={false} events={[]} labels={labels} sessionStatus="completed" />);
+    expect(await screen.findByText(labels.taskReadyForReview)).toBeVisible();
+    act(() => invalidateSession("s1"));
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
+    await act(async () => invalidateSession("s1"));
+    await act(async () => slow.resolve(open));
+    expect(screen.queryByText(labels.taskReadyForReview)).toBeNull();
   });
 
   it("re-reads on this session's Task State events only", async () => {

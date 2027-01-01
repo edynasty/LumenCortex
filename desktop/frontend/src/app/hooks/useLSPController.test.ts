@@ -97,6 +97,58 @@ describe("useLSPController", () => {
     expect(setError).toHaveBeenCalledWith("");
   });
 
+  it.each(["path", "language"] as const)("D-03: changing the diagnostic %s clears the previous file result without another read", async (field) => {
+    mocks.lspDiagnosticsStatus.mockResolvedValueOnce({
+      state: "published", complete: true, diagnostics: [{ severity: 1, message: "previous target" }],
+    });
+    const { result } = controller("session");
+    await waitFor(() => expect(result.current.status.servers).toHaveLength(2));
+    act(() => result.current.setDiagnosticPath("main.go"));
+    await act(async () => { await result.current.refreshDiagnostics(); });
+    expect(result.current.diagnosticsState).toBe("published");
+    expect(result.current.diagnostics).toHaveLength(1);
+    const statusReads = mocks.lspStatus.mock.calls.length;
+
+    act(() => {
+      if (field === "path") result.current.setDiagnosticPath("other.go");
+      else result.current.setLanguage("python");
+    });
+    expect(result.current.diagnosticsState).toBe("");
+    expect(result.current.diagnostics).toEqual([]);
+    expect(mocks.lspDiagnosticsStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.lspStatus).toHaveBeenCalledTimes(statusReads);
+
+    mocks.lspDiagnosticsStatus.mockResolvedValueOnce({ state: "clean", complete: true, diagnostics: [] });
+    await act(async () => { await result.current.refreshDiagnostics(); });
+    expect(mocks.lspDiagnosticsStatus).toHaveBeenLastCalledWith("session", field === "path" ? "other.go" : "main.go", field === "language" ? "python" : "go", true);
+    expect(result.current.diagnosticsState).toBe("clean");
+  });
+
+  it.each(["answer", "error"] as const)("D-03: a late %s cannot settle after editing the diagnostic target and returning to it", async (outcome) => {
+    const setError = vi.fn();
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    mocks.lspDiagnosticsStatus.mockReturnValueOnce(promise);
+    const { result } = controller("session", setError);
+    await waitFor(() => expect(result.current.status.servers).toHaveLength(2));
+    act(() => result.current.setDiagnosticPath("main.go"));
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.refreshDiagnostics(); });
+    const statusReads = mocks.lspStatus.mock.calls.length;
+    act(() => result.current.setDiagnosticPath("other.go"));
+    act(() => result.current.setDiagnosticPath("main.go"));
+    setError.mockClear();
+    await act(async () => {
+      if (outcome === "answer") resolve({ state: "published", complete: true, diagnostics: [{ severity: 1, message: "late result" }] });
+      else reject(new Error("late failure"));
+      await pending;
+    });
+    expect(result.current.diagnosticsState).toBe("");
+    expect(result.current.diagnostics).toEqual([]);
+    expect(setError).not.toHaveBeenCalled();
+    expect(mocks.lspStatus).toHaveBeenCalledTimes(statusReads);
+    expect(mocks.lspDiagnosticsStatus).toHaveBeenCalledTimes(1);
+  });
+
   // Reading diagnostics never starts a server; it surfaces not-running explicitly.
   it("reads a file's diagnostics without starting a server and reports its explicit state", async () => {
     mocks.lspStatus.mockResolvedValue([server("go", "stopped"), server("python", "unavailable")]);

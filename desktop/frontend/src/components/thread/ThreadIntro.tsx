@@ -4,7 +4,7 @@ import type { Session } from "../../types";
 
 // The thread's resolution from Task State (ADR-0006 D2), independent of the run status: a turn that
 // ended is not a done objective. Absent until Core's view is read.
-export type ThreadResolution = { label: string; tone: "open" | "review" | "done" | "dropped"; title: string };
+export type ThreadResolution = { label: string; tone: "open" | "done" | "dropped"; title: string };
 
 type Props = {
   session: Session;

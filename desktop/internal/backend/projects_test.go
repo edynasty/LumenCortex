@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,8 +81,8 @@ func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
 		t.Fatalf("baseline full reads=%d, want 2", fullReads)
 	}
 	tr.calls = make(map[string]int)
-	if _, err := p.readState(t.Context(), false); err != nil {
-		t.Fatal(err)
+	if cached, err := p.readState(t.Context(), false); err != nil || !cached.Unchanged {
+		t.Fatalf("unchanged revision not reused: %v", err)
 	}
 	if got := tr.calls[hostapi.MethodDescribeWorkspace]; got != 1 {
 		t.Fatalf("change gate calls=%d, want 1", got)
@@ -90,7 +92,7 @@ func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
 	}
 	for i, rev := range []string{"s2", "", ""} {
 		tr.revision = rev
-		if _, err := p.readState(t.Context(), false); err != nil || tr.calls[hostapi.MethodActiveRuns] != i+1 {
+		if state, err := p.readState(t.Context(), false); err != nil || state.Unchanged || tr.calls[hostapi.MethodActiveRuns] != i+1 {
 			t.Fatalf("changed or unavailable revision %q skipped a read: %v %v", rev, tr.calls, err)
 		}
 	}
@@ -195,11 +197,8 @@ func (l *losesAnswers) Call(ctx context.Context, method string, request json.Raw
 	return out, err
 }
 
-// The attachment of an open whose answer was lost is taken over by the next read, or let go with the
-// project: it is never left behind.
-func TestProjectSettlesAnOpenWhoseAnswerWasLost(t *testing.T) {
-	f := newDaemonFixture(t)
-	f.open(t)
+func (f *daemonFixture) loseOpenAnswers(t *testing.T) *losesAnswers {
+	t.Helper()
 	d := f.r.daemon
 	lossy := &losesAnswers{Transport: d.transport}
 	control, err := hostclient.Dial(t.Context(), lossy, hostClientName, HostClientVersion)
@@ -209,6 +208,61 @@ func TestProjectSettlesAnOpenWhoseAnswerWasLost(t *testing.T) {
 	d.mu.Lock()
 	d.control = control
 	d.mu.Unlock()
+	return lossy
+}
+
+func TestWindowReconcilesLostOpenBeforeReuseSwitchOrClose(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	lossy := f.loseOpenAnswers(t)
+	a, b := f.folder(t, "candidate"), f.folder(t, "different")
+	lose := func(path string) {
+		t.Helper()
+		previous := f.r.Owner()
+		lossy.armed = true
+		if _, err := f.r.OpenWorkspace(t.Context(), path); !isHostCode(err, hostapi.CodeUnavailable) {
+			t.Fatalf("open should have lost its answer: %v", err)
+		}
+		if f.r.Owner() != previous || f.attachments(t, path) != 1 {
+			t.Fatal("failed switch replaced the active workspace or duplicated the candidate")
+		}
+	}
+	open := func(path string) {
+		t.Helper()
+		state, err := f.r.OpenWorkspace(t.Context(), path)
+		if err != nil || !sameDirectory(state.Workspace, path) || f.attachments(t, path) != 1 {
+			t.Fatalf("open %s: %v", path, err)
+		}
+	}
+	lose(a)
+	// Even the replay can lose its response. Its command ID must remain the same.
+	lose(a)
+	open(a)
+	if f.attachments(t, f.ws) != 0 {
+		t.Fatal("previous workspace not released")
+	}
+	lose(b)
+	open(a) // the current-workspace shortcut must also reconcile
+	if f.attachments(t, b) != 0 {
+		t.Fatal("returning to the active workspace leaked the rejected candidate")
+	}
+	lose(b)
+	open(f.ws)
+	if f.attachments(t, b) != 0 || f.attachments(t, a) != 0 {
+		t.Fatal("switching elsewhere leaked an attachment")
+	}
+	lose(a)
+	if err := f.r.Close(); err != nil || f.attachments(t, a) != 0 || f.attachments(t, f.ws) != 0 {
+		t.Fatalf("shutdown left an attachment: %v", err)
+	}
+}
+
+// The attachment of an open whose answer was lost is taken over by the next read, or let go with the
+// project: it is never left behind.
+func TestProjectSettlesAnOpenWhoseAnswerWasLost(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	lossy := f.loseOpenAnswers(t)
 	other := f.folder(t, "other")
 	for _, readAgain := range []bool{true, false} {
 		p := f.r.Project(other)
@@ -229,6 +283,133 @@ func TestProjectSettlesAnOpenWhoseAnswerWasLost(t *testing.T) {
 		if n := f.attachments(t, other); n != 0 {
 			t.Fatalf("read again %v: %d attachments are left behind", readAgain, n)
 		}
+	}
+}
+
+// Simulate a replacement Desktop record with a private grant in the fixture's
+// isolated daemon. Neither a foreground open nor a background read may replace it.
+func TestProjectReauthenticatesOnSameDaemon(t *testing.T) {
+	for _, first := range []string{"window", "sidebar"} {
+		t.Run(first, func(t *testing.T) {
+			f := newDaemonFixture(t)
+			state := f.open(t)
+			p := f.r.Project(f.ws)
+			defer p.Release()
+			readProject(t, p, f.ws)
+			d := f.r.daemon
+			previous, listed, original := f.r.attachment, p.attachment, d.record.ClientID
+			ctx := t.Context()
+			const id = "fixture-replacement"
+			raw, err := d.cli(ctx, []string{"daemon", "client", "register"}, "--client-id", id, "--principal", hostPrincipal,
+				"--grants", strings.Join(append(desktopDaemonGrants(), hostapi.CapBotInspect), ","))
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := daemonClientRecord{ClientID: id}
+			if json.Unmarshal(raw, &record) != nil || record.Token == "" {
+				t.Fatal("fixture did not register the replacement")
+			}
+			if saved, err := (&daemonConn{file: d.file}).saveRecord(d.record, record); err != nil || saved != record {
+				t.Fatalf("saveRecord: %+v err=%v", saved, err)
+			}
+			if _, err := d.cli(ctx, []string{"daemon", "client", "revoke"}, original); err != nil {
+				t.Fatal(err)
+			}
+			if first == "sidebar" {
+				readProject(t, p, f.ws)
+			}
+			next := f.open(t)
+			readProject(t, p, f.ws)
+			if next.WorkspaceGeneration <= state.WorkspaceGeneration || previous.ServerInstanceID != f.r.attachment.ServerInstanceID ||
+				previous.AttachmentID == f.r.attachment.AttachmentID || listed.AttachmentID == p.attachment.AttachmentID {
+				t.Fatal("old attachments survived a client change on the same server")
+			}
+			if got, err := d.readRecord(); err != nil || got != record || !p.host.client.Capability(hostapi.CapBotInspect).Permitted || !f.r.host.client.Capability(hostapi.CapBotInspect).Permitted {
+				t.Fatal("the replacement identity or its private grant was lost")
+			}
+			if n := f.attachments(t, f.ws); n != 2 {
+				t.Fatalf("got %d attachments, want exactly the current window and project", n)
+			}
+		})
+	}
+}
+
+func TestProjectRedialDoesNotReplaceInvalidRecordOrExplicitToken(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	d := f.r.daemon
+	d.close()
+	const incomplete = `{"clientId":`
+	if err := os.WriteFile(d.file, []byte(incomplete), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.client(t.Context()); err == nil {
+		t.Fatal("malformed record got a replacement client")
+	}
+	t.Setenv(daemonTokenEnv, "invalid-fixture-override")
+	if _, _, err := d.client(t.Context()); !isHostCode(err, hostapi.CodeNotAuthenticated) {
+		t.Fatalf("explicit token was not authoritative: %v", err)
+	}
+	if data, err := os.ReadFile(d.file); err != nil || string(data) != incomplete {
+		t.Fatal("failed authentication overwrote the record")
+	}
+}
+
+type projectHealthTransport struct {
+	hostapi.Transport
+	calls   atomic.Int32
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (p *projectHealthTransport) Call(ctx context.Context, method string, request json.RawMessage) (json.RawMessage, error) {
+	if method == hostapi.MethodDaemonHealth && p.calls.Add(1) == 1 {
+		close(p.started)
+		select {
+		case <-p.resume:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return p.Transport.Call(ctx, method, request)
+}
+
+func TestProjectHealthBurstSharesOneProbeAndRespectsCancellation(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	d := f.r.daemon
+	tr := &projectHealthTransport{Transport: d.transport, started: make(chan struct{}), resume: make(chan struct{})}
+	c, err := hostclient.Dial(t.Context(), tr, hostClientName, HostClientVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.control = c
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			if got, _, err := d.live(t.Context()); err != nil || got != c {
+				t.Errorf("shared probe: %v", err)
+			}
+		})
+	}
+	<-tr.started
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, _, err := d.live(ctx); err != context.DeadlineExceeded {
+		t.Errorf("waiter did not observe its own cancellation: %v", err)
+	}
+	close(tr.resume)
+	wg.Wait()
+	if _, _, err := d.live(t.Context()); err != nil || tr.calls.Load() != 1 {
+		t.Fatalf("12 polls and one warm read: health calls=%d err=%v", tr.calls.Load(), err)
+	}
+	d.probe.expires = time.Now().Add(-time.Second)
+	if _, _, err := d.live(t.Context()); err != nil || tr.calls.Load() != 2 {
+		t.Fatalf("expired result reused: health calls=%d err=%v", tr.calls.Load(), err)
+	}
+	d.close()
+	if _, _, err := d.live(t.Context()); !isHostCode(err, hostapi.CodeUnavailable) {
+		t.Fatalf("closed control still considered alive: %v", err)
 	}
 }
 

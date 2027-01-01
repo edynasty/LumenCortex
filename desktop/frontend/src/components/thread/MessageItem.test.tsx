@@ -24,6 +24,7 @@ const labels = {
   originToolInterrupted: t.originToolInterrupted,
   originToolInterruptedBody: t.originToolInterruptedBody,
   originCompletionBlocked: t.originCompletionBlocked,
+  originRepeatedSteps: t.originRepeatedSteps,
   originResume: t.originResume,
   originTurn: t.originTurn,
   originImported: t.originImported,
@@ -161,6 +162,8 @@ describe("MessageItem runtime rows", () => {
     const marker = { role: "system", origin: "runtime_notice", content: "" };
     const { rerender } = render(<MessageItem labels={labels} message={row("system", { ...marker, kind: "runtime_notice" })} />);
     expect(screen.getByRole("note").textContent).toBe(t.originRuntimeRecord);
+    rerender(<MessageItem labels={labels} message={row("system", { ...marker, kind: "runtime_notice", origin: "repeated_steps" })} />);
+    expect(screen.getByRole("note").textContent).toBe(t.originRepeatedSteps);
     rerender(<MessageItem labels={labels} message={row("system", { ...marker, kind: "task_result" })} />);
     expect(screen.getByRole("note").textContent).toBe(t.originTaskResult);
     expect(screen.queryByRole("button")).toBeNull();

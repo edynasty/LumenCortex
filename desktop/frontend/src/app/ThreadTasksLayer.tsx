@@ -2,6 +2,7 @@ import { useCallback, useMemo, type ReactNode } from "react";
 import { DelegationControl } from "../components/thread/DelegationControl";
 import { ExecutionTasks } from "../components/thread/ExecutionTasks";
 import { TaskResultNotice } from "../components/thread/TaskResultNotice";
+import type { ThreadResolution } from "../components/thread/ThreadIntro";
 import type { RememberNote } from "../components/thread/RememberAction";
 import { bridge } from "../lib/bridge";
 import { presentError } from "../lib/error-presentation";
@@ -14,7 +15,8 @@ import type { Delegation, Message, RuntimeEvent, Session, StopOutcome, SubagentN
 import { useThreadTasks } from "./hooks/useThreadTasks";
 
 export type ThreadTaskExtras = {
-  resolution?: { label: string; tone: "open" | "review" | "done" | "dropped"; title: string };
+  resolution?: ThreadResolution;
+  reviewLabel?: string;
   tasks: ReactNode;
   delegationControl: ReactNode;
   renderRuntimeRow: (message: Message) => ReactNode | null;
@@ -40,8 +42,8 @@ type Props = {
   children: (extras: ThreadTaskExtras) => ReactNode;
 };
 
-// ThreadTasksLayer gives a thread its C3 surface (ADR-0006 D2/D4): the resolution next to the run
-// status, the delegation grant, execution task cards and task_result rows. Every value is read from
+// ThreadTasksLayer gives a thread its C3 surface (ADR-0006 D2/D4): the objective's resolution, the run's
+// review hint, the delegation grant, execution task cards and task_result rows. Every value is read from
 // Core (Task State, SubagentTree, the transcript); the layer stores none of them.
 export function ThreadTasksLayer({
   session,
@@ -89,12 +91,8 @@ export function ThreadTasksLayer({
   let resolution: ThreadTaskExtras["resolution"];
   if (info?.state.resolution) {
     const state = info.state.resolution.state;
-    const tone = state === "done" ? "done" : state === "dropped" ? "dropped" : reviewReady(info.readyForReview, session.status) ? "review" : "open";
-    const text =
-      tone === "done" ? labels.taskResolutionDone :
-      tone === "dropped" ? labels.taskResolutionDropped :
-      tone === "review" ? labels.taskReadyForReview :
-      labels.taskResolutionOpen;
+    const tone = state === "done" || state === "dropped" ? state : "open";
+    const text = tone === "done" ? labels.taskResolutionDone : tone === "dropped" ? labels.taskResolutionDropped : labels.taskResolutionOpen;
     resolution = { tone, label: text, title: `${labels.taskResolution}: ${text}` };
   }
 
@@ -105,6 +103,7 @@ export function ThreadTasksLayer({
     <>
       {children({
         resolution,
+        reviewLabel: reviewReady(info, session.status, running) ? labels.taskReadyForReview : undefined,
         tasks: (
           <ExecutionTasks
             tasks={thread.tasks}
