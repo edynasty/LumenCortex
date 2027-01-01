@@ -52,6 +52,8 @@ func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
 		req = &hostapi.PrepareOrderRequest{}
 	case hostapi.MethodDispatchAuthorize, hostapi.MethodDispatchRevoke:
 		req = &hostapi.OrderDecisionRequest{}
+	case hostapi.MethodDispatchStartBatch:
+		req = &hostapi.DispatchStartBatchRequest{}
 	case hostapi.MethodDispatchStart:
 		req = &hostapi.DispatchStartRequest{}
 	case hostapi.MethodDispatchInstruction:
@@ -122,6 +124,21 @@ func validDispatch(method string, raw json.RawMessage, req any) bool {
 		return id(p.BotID) && spec.Limits.DeadlineMS > 0 && dispatch.ValidateSpec(spec, spec.Limits.DeadlineMS-1) == nil
 	case *hostapi.OrderDecisionRequest:
 		return id(p.BotID) && id(p.OrderID) && p.ExpectedOrderRevision > 0 && hostapi.ValidP4Digest(p.ExpectedDigest)
+	case *hostapi.DispatchStartBatchRequest:
+		if !id(p.BotID) || !id(p.BindingID) || len(p.Slots) < 1 || len(p.Slots) > 8 {
+			return false
+		}
+		for i, s := range p.Slots {
+			if !id(s.OrderID) || s.SlotNo < 1 || s.SlotNo > 8 || s.ExpectedRevision <= 0 || !hostapi.ValidP4Digest(s.ExpectedDigest) {
+				return false
+			}
+			for _, prior := range p.Slots[:i] {
+				if s.SlotNo == prior.SlotNo || s.OrderID == prior.OrderID {
+					return false
+				}
+			}
+		}
+		return true
 	case *hostapi.DispatchStartRequest:
 		return id(p.BotID) && id(p.BindingID) && id(p.WorkOrderRef) && p.ExpectedOrderRevision > 0 && (p.Harness == "" || p.Harness == dispatch.Native || p.Harness == dispatch.OMP)
 	case *hostapi.DispatchInstructionRequest:

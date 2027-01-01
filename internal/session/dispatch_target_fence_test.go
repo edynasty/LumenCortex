@@ -224,3 +224,33 @@ func TestDispatchHoldZeroStartAtomic(t *testing.T) {
 		t.Fatal(n.Phase, err)
 	}
 }
+
+func TestDispatchBatchTargetScope(t *testing.T) {
+	ctx := t.Context()
+	s := provStore(t)
+	prepare := func(home, path string) error {
+		j := targetFenceJob(s, home, dispatch.Native)
+		j.Order.Paths = []string{path}
+		j.Order.Digest = dispatch.OrderDigest(j.Order)
+		_, _, err := s.PrepareDispatchTarget(ctx, j, home, "checkout-"+home)
+		return err
+	}
+	if err := prepare("first", "src/pkg"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare("peer", "src/pkg2"); err != nil {
+		t.Fatal("segment prefix treated as subtree", err)
+	}
+	for h, p := range map[string]string{"child": "src/pkg/a", "parent": "src", "same": "src/pkg"} {
+		if err := prepare(h, p); !errors.Is(err, ErrFenced) {
+			t.Fatal("concurrent write admitted", p, err)
+		}
+	}
+	recSQL(t, s, `INSERT INTO source_fences(scope_kind,scope_ref,epoch,reason,state,created_at,updated_at) VALUES('session','first',1,'removed','active','t','t')`)
+	if count(t, s, `SELECT count(*) FROM dispatch_tickets WHERE home='first' AND write_paths IS NOT NULL`) != 0 {
+		t.Fatal("private paths retained")
+	}
+	if err := prepare("third", "lib"); !errors.Is(err, ErrFenced) {
+		t.Fatal("unknown live scope treated as empty", err)
+	}
+}

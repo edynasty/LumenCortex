@@ -10,6 +10,10 @@
 
 `TestV52PublicationRoundTrip`、`TestV52DeliveryGuards`、`TestV52ApplyDowngradeGuard` 覆盖迁移、损坏和未决义务。`TestDispatchCandidateNative/delivery` 覆盖人工等待、全局确认丢失、原提交 CAS、脏检出、换基重验，以及发出后撤权时历史可信与证据不明两种情况。`TestPublicationInheritedLockFencesOrphanGit`、`TestPublicationRetentionAndExplicitPush` 覆盖迟到写入和本地引用。`TestApplyCheckoutRefLockAndBranchRace`、`TestApplyRestartAfterGitBeforeSettlement`、`TestApplyResolutionRetiredFullExactIdentity` 检查半应用、恢复不重放及满容量核销。
 
+## Slice D 验证（0054、Host 1.24）
+
+`TestV54BatchRoundTrip` 验证 0053 数据无损往返及有损降级拒绝。`TestDispatchBatchAtomicHandoff`、`TestDispatchBatchFairRecoveryAndCancel`、`TestDispatchBatchPublicationContention`、`TestDispatchBatchWakeAndSiblingRevoke` 覆盖准入、过期、取消、发布争用、迟到重复与计费。`TestDispatchBatchContinuousNoticePrefix` 证明投递不等于消费。`TestDispatchCandidateNative/batch` 恢复丢失的外层回执。`TestDispatchBatchSDKAuthority`、`TestDispatchBatchBridge` 检查权限与版本协商。
+
 ## Slice C 验证（0053、Host 1.23）
 
 `TestV53LosslessRollback`、`TestV53DownBounds`、`TestV53SchemaGuards`、`TestV53FrozenUsage` 区分可逆迁移与有新增义务时的拒绝降级。`TestAvailableBudgetHandoffUTC`、`TestDelegationReceiptCrossProduct`、`TestDispatchAccountingLateNegative`、`TestBudgetUpdateWatchPreservesApproval` 验证账本。`TestDispatchCandidateNative/delivery_envelope` 注入全局回执丢失、从零订单派生并在最后一次请求后发布。`TestDispatchTargetCancellationFence`、`TestDispatchHoldZeroStartAtomic`、`TestContractDriftParentCASAndStop`、`TestDelegationSDKMinimumAuthority` 分别覆盖隔离、事务恢复、父级重派与逐项撤权。

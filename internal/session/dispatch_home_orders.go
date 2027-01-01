@@ -75,9 +75,25 @@ func checkCandidateOrder(ctx context.Context, c *sql.Conn, spec dispatch.Spec, g
 	}
 	want := *g.Acceptance.Candidate
 	if spec.Delivery {
-		if err := c.QueryRowContext(ctx, `SELECT coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=? AND state='applied' ORDER BY rowid DESC LIMIT 1),?)`, g.ID, want.BaseOID).Scan(&want.BaseOID); err != nil {
+		if err := c.QueryRowContext(ctx, `SELECT coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=? AND state='applied' ORDER BY (result_seq IS NOT NULL) DESC,settled_ms DESC,result_seq DESC,rowid DESC LIMIT 1),?)`, g.ID, want.BaseOID).Scan(&want.BaseOID); err != nil {
 			return err
 		}
+	}
+	if !spec.Candidate.MatchesGoal(&want) {
+		return ErrBotConflict
+	}
+	return nil
+}
+
+// The base is immutable at admission. A sibling may later advance the
+// delivery head; only the publisher rebases and verifies the integrated tree.
+func checkAdmittedCandidate(spec dispatch.Spec, g Goal) error {
+	if g.Acceptance.Candidate == nil || spec.Candidate == nil || spec.Delivery != g.Acceptance.Delivery || spec.FinalSHA256 != g.Acceptance.FinalSHA256 {
+		return ErrBotConflict
+	}
+	want := *g.Acceptance.Candidate
+	if spec.Delivery {
+		want.BaseOID = spec.Candidate.BaseOID
 	}
 	if !spec.Candidate.MatchesGoal(&want) {
 		return ErrBotConflict
@@ -96,7 +112,13 @@ func checkDispatchOrder(ctx context.Context, c *sql.Conn, o dispatch.Order, g Go
 		return Routine{}, err
 	}
 	if o.SpecVersion == 2 && g.Acceptance.Delivery {
-		if err := checkCandidateOrder(ctx, c, o.Spec, g); err != nil {
+		var err error
+		if o.State == "consumed" {
+			err = checkAdmittedCandidate(o.Spec, g)
+		} else {
+			err = checkCandidateOrder(ctx, c, o.Spec, g)
+		}
+		if err != nil {
 			return Routine{}, err
 		}
 	}

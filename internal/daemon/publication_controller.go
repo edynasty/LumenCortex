@@ -11,7 +11,7 @@ import (
 
 const publicationLease = 15 * time.Second
 
-// Publish on the existing single-slot scheduler. The claim and Target lifetime
+// Serialize each delivery ref in the ledger. The claim and Target lifetime
 // are independent of the closed Worker, its wall clock and the model ledger.
 func (d *goalSource) publishDue(ctx context.Context) (bool, error) {
 	s := d.engine.BotStore()
@@ -32,9 +32,6 @@ func (d *goalSource) publishDue(ctx context.Context) (bool, error) {
 		}
 		return false, err
 	}
-	if b.dispatches == nil {
-		b.dispatches = make(map[string]*dispatchWorker)
-	}
 	deadline := time.UnixMilli(m.DeadlineMS)
 	// Recovery may inspect expired work. Only guardTurn with the original D can
 	// authorize another side effect.
@@ -44,7 +41,7 @@ func (d *goalSource) publishDue(ctx context.Context) (bool, error) {
 	}
 	work, cancel := context.WithDeadline(context.Background(), until)
 	w := &dispatchWorker{home: d.engine, job: m.Job, cancel: cancel, done: make(chan struct{})}
-	b.dispatches[m.ID] = w
+	b.registerDispatch(m.ID, m.Fence, w)
 	authErr := w.authorize(ctx, b, deadline)
 	go func() {
 		defer close(w.done)
@@ -60,12 +57,13 @@ func (d *goalSource) publishDue(ctx context.Context) (bool, error) {
 			w.err = runtime.SettleUnavailableMerge(work, s, m)
 			return
 		}
-		ref, err := pool.acquireReference(w.client, w.binding.WorkspaceID, w.binding.DBIncarnation, m.ID)
+		target, err := pool.dispatchTarget(work, w.client, w.binding, m.ID, m.Job.Order.Activation == "managed")
 		if err != nil {
 			w.err = runtime.SettleUnavailableMerge(work, s, m)
 			return
 		}
-		defer ref.release()
+		defer func() { w.err = errors.Join(w.err, target.release()) }()
+		ref := target.ref
 		joined := make(chan struct{})
 		go func() {
 			defer close(joined)
@@ -97,7 +95,7 @@ func (d *goalSource) publishDue(ctx context.Context) (bool, error) {
 			}
 			return w.guard(step, commit)
 		}
-		w.err = ref.entry.engine.VerifyAndPublishDeliveryRef(work, s, m, guard)
+		w.err = target.engine.VerifyAndPublishDeliveryRef(work, s, m, guard)
 		cancel()
 		<-joined
 	}()

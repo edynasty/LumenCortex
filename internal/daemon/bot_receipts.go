@@ -88,6 +88,13 @@ func (b *managedBot) recoverCommand(ctx context.Context, rec session.HostCommand
 		return nil
 	}
 	if hostapi.IsDispatchMethod(rec.Method) {
+		if rec.Method == hostapi.MethodDispatchStartBatch {
+			r, err := s.BatchOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.PrincipalID, rec.IntentDigest)
+			if err != nil {
+				return nil
+			}
+			return batchResult(b.id, r)
+		}
 		if publicationMethod(rec.Method) {
 			m, err := s.MergeOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.PrincipalID, rec.IntentDigest, rec.Method)
 			if err != nil {

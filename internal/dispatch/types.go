@@ -51,7 +51,24 @@ type Order struct {
 	Revision, GrantRevision, AuthorityRevision, ScopeGeneration                                             int64
 }
 
+type BatchSlot struct {
+	Number   int    `json:"slotNo"`
+	OrderID  string `json:"workOrderRef"`
+	Revision int64  `json:"expectedOrderRevision"`
+	Digest   string `json:"expectedDigest,omitempty"`
+}
+type BatchMember struct {
+	Slot int    `json:"slotNo"`
+	ID   string `json:"dispatchId"`
+}
+type BatchResult struct {
+	ID      string        `json:"batchId"`
+	State   string        `json:"state"`
+	Members []BatchMember `json:"slots"`
+}
+
 type Command struct {
+	Slots                                                                                             []BatchSlot
 	Derivation                                                                                        Derivation
 	ContractMinor                                                                                     int
 	Action, BotID, Actor, OperationID, IntentDigest                                                   string

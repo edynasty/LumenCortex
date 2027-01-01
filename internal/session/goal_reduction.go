@@ -2,7 +2,7 @@ package session
 
 // ReductionFacts is one transaction's body-free projection. CurrentBits come
 // from one authenticated result, never from a union of historical certificates.
-// SettledDecision is fenced by the attempt or the single-slot wait, not by time.
+// SettledDecision is fenced by the attempt or the settled wait group, not by time.
 type ReductionFacts struct {
 	StopReason, BudgetReason, ResultReason                   string
 	Live, Unread, Candidate, AutoPublish                     bool

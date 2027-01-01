@@ -49,11 +49,11 @@ func deriveGrantedOrder(ctx context.Context, c *sql.Conn, g Goal, e dispatch.Env
 	}
 	base := e.Candidate.BaseOID
 	if e.Delivery {
-		if err = c.QueryRowContext(ctx, `SELECT coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=? AND state='applied' ORDER BY rowid DESC LIMIT 1),?)`, g.ID, base).Scan(&base); err != nil {
+		if err = c.QueryRowContext(ctx, `SELECT coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=? AND state='applied' ORDER BY (result_seq IS NOT NULL) DESC,settled_ms DESC,result_seq DESC,rowid DESC LIMIT 1),?)`, g.ID, base).Scan(&base); err != nil {
 			return o, err
 		}
 	}
-	// A single-slot work unit is assigned by Core. A reported drift is never
+	// Each work unit is assigned by Core. A reported drift is never
 	// permission to mint a replacement by submitting a fresh tool call.
 	var drift bool
 	if err = c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatches WHERE goal_id=? AND episode_id=? AND reason='contract_drift' AND state='blocked')`, g.ID, g.EpisodeID).Scan(&drift); err != nil {

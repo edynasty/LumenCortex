@@ -234,6 +234,23 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 	if err := a.validate(); err != nil {
 		return RequestEnvelope{}, err
 	}
+	// Reserved provenance, derived only from a physical, unmodified notice.
+	for _, ref := range a.Refs {
+		if strings.HasPrefix(ref, "dispatch:") {
+			return RequestEnvelope{}, ErrRunAdmission
+		}
+	}
+	if l, ok := ctx.Value(goalLeaseKey{}).(GoalLease); ok && a.Purpose == PurposeMain && a.Notices.Epoch > 0 {
+		for _, n := range a.Notices.Visible {
+			if strings.HasPrefix(n.Content, dispatchPageHeader(l.ID)) {
+				if len(a.Refs) >= MaxEnvelopeRefs {
+					return RequestEnvelope{}, ErrRunAdmission
+				}
+				a.Refs = append(a.Refs[:len(a.Refs):len(a.Refs)], "dispatch:"+l.ID)
+				break
+			}
+		}
+	}
 	refs, complete := a.Refs, a.LineageComplete
 	if len(refs) > MaxEnvelopeRefs {
 		refs, complete = refs[:MaxEnvelopeRefs], false

@@ -64,12 +64,12 @@ func pendingPublication(ctx context.Context, q rowQuerier, goalID string) (dispa
 	var m dispatch.Merge
 	err := q.QueryRowContext(ctx, `SELECT g.goal_id,g.episode_id,d.dispatch_id,g.binding_id,g.revision,
  json_extract(d.evidence,'$.certificate.subjectOid'),json_extract(d.evidence,'$.certificate.treeOid'),
- coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=g.goal_id AND state='applied' ORDER BY rowid DESC LIMIT 1),json_extract(g.acceptance,'$.candidate.baseOid'))
+ coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=g.goal_id AND state='applied' ORDER BY (result_seq IS NOT NULL) DESC,settled_ms DESC,result_seq DESC,rowid DESC LIMIT 1),json_extract(g.acceptance,'$.candidate.baseOid'))
  FROM goals g JOIN bot_dispatches d ON d.goal_id=g.goal_id AND d.episode_id=g.episode_id
  JOIN bot_dispatch_waits w USING(dispatch_id) JOIN bot_execution_grants a USING(grant_id)
  WHERE g.goal_id=? AND g.state='paused' AND g.reason='waiting_publish' AND g.desired='active'
- AND d.state='succeeded' AND w.state='waiting' AND a.state='active' AND json_extract(g.acceptance,'$.delivery')=1
- AND NOT EXISTS(SELECT 1 FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id AND (settled_ms IS NULL OR state IN ('applied','no_change')))`, goalID).Scan(
+ AND d.state='succeeded' AND w.state='waiting' AND w.decision='' AND w.authority_epoch=g.authority_epoch AND a.state='active' AND json_extract(g.acceptance,'$.delivery')=1
+ AND NOT EXISTS(SELECT 1 FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id AND (settled_ms IS NULL OR state IN ('applied','no_change') OR (d.batch_id<>'' AND (envelope_id IS NOT NULL OR state='cancelled')))) ORDER BY d.created_ms,d.slot_no,d.rowid LIMIT 1`, goalID).Scan(
 		&m.GoalID, &m.EpisodeID, &m.DispatchID, &m.BindingID, &m.Revision, &m.SourceCommit, &m.SourceTree, &m.ExpectedOldOID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
@@ -231,8 +231,8 @@ func insertPublication(ctx context.Context, c *sql.Conn, m dispatch.Merge) error
 	if m.EnvelopeID == "" {
 		manual = m.OperationID
 	}
-	return updateOne(ctx, c, `INSERT INTO bot_dispatch_merges(merge_id,operation_id,manual_approval_id,envelope_id,goal_id,episode_id,dispatch_id,binding_id,target_ref,source_commit,source_tree,expected_old_oid,state,created_ms,publish_deadline_ms,verify_remaining_ms)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`, []any{m.ID, m.OperationID, manual, nullString(m.EnvelopeID), m.GoalID, m.EpisodeID, m.DispatchID, m.BindingID, m.TargetRef, m.SourceCommit, m.SourceTree, m.ExpectedOldOID, m.CreatedMS, m.DeadlineMS, m.VerifyMS})
+	return updateOne(ctx, c, `INSERT INTO bot_dispatch_merges(merge_id,operation_id,manual_approval_id,envelope_id,goal_id,episode_id,dispatch_id,binding_id,target_ref,source_commit,source_tree,expected_old_oid,state,created_ms,publish_deadline_ms,verify_remaining_ms,ordinal)
+ SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,slot_no FROM bot_dispatches WHERE dispatch_id=?`, []any{m.ID, m.OperationID, manual, nullString(m.EnvelopeID), m.GoalID, m.EpisodeID, m.DispatchID, m.BindingID, m.TargetRef, m.SourceCommit, m.SourceTree, m.ExpectedOldOID, m.CreatedMS, m.DeadlineMS, m.VerifyMS, m.DispatchID})
 }
 
 // The approved amount and identity are frozen independently of the mutable

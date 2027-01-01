@@ -153,7 +153,12 @@ func (d *goalSource) DispatchDue(ctx context.Context, at time.Time) error {
 			if hostapi.CodeOf(err) == hostapi.CodeServerDraining {
 				return nil
 			}
-			return store.BlockGoal(ctx, g, "workspace_unavailable")
+			// Continuous control only needs the Home and binding. It must not
+			// attach a facade to a privately managed dispatch engine.
+			env, lookup := store.ActiveEnvelope(ctx, g.ID)
+			if g.Mode != "continuous" || lookup != nil || env.Activation != "managed" || env.BindingID != target.ID {
+				return store.BlockGoal(ctx, g, "workspace_unavailable")
+			}
 		}
 	}
 	a, err := store.ClaimGoal(ctx, g.ID, g.Revision, d.owner)

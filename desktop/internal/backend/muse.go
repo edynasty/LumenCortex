@@ -195,6 +195,7 @@ var museOperations = map[string]museOperation{
 	"DispatchRevoke":             museWrite(hostapi.MethodDispatchRevoke, (*hostclient.Client).DispatchRevoke),
 	"DispatchInstruction":        museWrite(hostapi.MethodDispatchInstruction, (*hostclient.Client).DispatchInstruction),
 	"DispatchProbe":              museWrite(hostapi.MethodDispatchProbe, (*hostclient.Client).DispatchProbe),
+	"DispatchStartBatch":         museWrite(hostapi.MethodDispatchStartBatch, (*hostclient.Client).DispatchStartBatch),
 	"DispatchStart":              museWrite(hostapi.MethodDispatchStart, (*hostclient.Client).DispatchStart),
 	"DispatchSteer":              museWrite(hostapi.MethodDispatchSteer, (*hostclient.Client).DispatchSteer),
 	"DispatchCancel":             museWrite(hostapi.MethodDispatchCancel, (*hostclient.Client).DispatchCancel),

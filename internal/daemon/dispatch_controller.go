@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -87,6 +88,21 @@ type dispatchWorker struct {
 	err             error // read only after done
 }
 
+// registerDispatch keeps every live worker joinable. A timed-out publisher
+// can still be unwinding when its successor takes the lease. Use the new
+// fence in the retired key; the publication's job fence need not change.
+// Called under b.mu for both worker kinds.
+func (b *managedBot) registerDispatch(id string, fence int64, w *dispatchWorker) {
+	if b.dispatches == nil {
+		b.dispatches = make(map[string]*dispatchWorker)
+	}
+	if old := b.dispatches[id]; old != nil {
+		old.cancel()
+		b.dispatches[id+"#"+strconv.FormatInt(fence, 10)] = old
+	}
+	b.dispatches[id] = w
+}
+
 func (b *managedBot) stopDispatches(binding string) {
 	for _, w := range b.dispatches {
 		if binding == "" || w.binding.ID == binding || w.source.ID == binding {
@@ -160,9 +176,6 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		default:
 		}
 	}
-	if len(b.dispatches) != 0 { // idx_dispatch_worker permits one live Home claim
-		return nil
-	}
 	s := d.engine.BotStore()
 	if exp, err := s.NextDelegationDue(ctx); err != nil {
 		return err
@@ -171,8 +184,14 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 			return err
 		}
 	}
-	if launched, err := d.publishDue(ctx); launched || err != nil {
+	if len(b.dispatches) >= session.MaxDispatchWorkers {
+		return nil
+	}
+	if _, err := d.publishDue(ctx); err != nil {
 		return err
+	}
+	if len(b.dispatches) >= session.MaxDispatchWorkers {
+		return nil
 	}
 	due, err := s.NextDispatchDue(ctx)
 	if err != nil || due.IsZero() || due.After(time.Now()) {
@@ -222,11 +241,8 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		}
 		return err
 	}
-	if b.dispatches == nil {
-		b.dispatches = make(map[string]*dispatchWorker)
-	}
 	w := &dispatchWorker{job: job, home: d.engine, done: make(chan struct{}), control: make(chan struct{}, 1)}
-	b.dispatches[job.ID] = w
+	b.registerDispatch(job.ID, job.Fence, w)
 	// A reconciliation lease can outlive the original execution deadline,
 	// but only the first claim is permitted to start a target.
 	deadline := time.UnixMilli(job.DeadlineMS)

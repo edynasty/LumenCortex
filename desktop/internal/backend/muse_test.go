@@ -208,3 +208,13 @@ func TestDelegationMuseNegotiation(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchBatchBridge(t *testing.T) {
+	prior, _ := deliveryClient(t, "1.23")
+	now, _ := deliveryClient(t, "1.24")
+	limited, _ := deliveryClient(t, "1.24", hostapi.CapExecutionIntent)
+	op, ok := museOperations["DispatchStartBatch"]
+	if !ok || !op.durable || len(museMissing(now, op)) != 0 || !slices.Equal(museMissing(prior, op), []string{"Host 1.24"}) || !slices.Contains(museMissing(limited, op), hostapi.CapExecutionIntent) {
+		t.Fatal("batch receipt, version or execution gate missing")
+	}
+}

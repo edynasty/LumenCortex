@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -60,20 +61,22 @@ type BudgetAvailability struct {
 
 // AvailableBudget computes the minimum L-S-U-R across the campaign, episode
 // and UTC grant window in the caller's snapshot. Only the exact conditional
-// reservation being promoted may be replaced; its window never follows now.
+// members being promoted may be replaced; their frozen window never follows now.
 func AvailableBudget(ctx context.Context, q rowQuerier, g Goal, r Routine, ms int64, exclude ...string) (BudgetAvailability, error) {
 	var out BudgetAvailability
-	var replace string
-	if len(exclude) > 1 {
+	replace := "[]"
+	if len(exclude) > 8 {
 		return out, ErrInvalid
 	}
-	if len(exclude) == 1 {
-		replace = exclude[0]
-		if replace == "" {
-			return out, ErrInvalid
+	if len(exclude) > 0 {
+		raw, err := json.Marshal(exclude)
+		if err != nil {
+			return out, err
 		}
-		err := q.QueryRowContext(ctx, `SELECT r.window_ms FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id)
-   WHERE d.dispatch_id=? AND d.goal_id=? AND d.episode_id=? AND r.episode_id=d.episode_id AND coalesce(r.grant_id,'')=? AND r.state='conditional' AND d.state='staged'`, replace, g.ID, g.EpisodeID, r.GrantID).Scan(&out.Window)
+		replace = string(raw)
+		err = q.QueryRowContext(ctx, `SELECT r.window_ms FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id)
+ WHERE d.dispatch_id IN (SELECT value FROM json_each(?)) AND d.goal_id=? AND d.episode_id=? AND r.episode_id=d.episode_id AND coalesce(r.grant_id,'')=? AND r.state='conditional' AND d.state='staged'
+ GROUP BY r.window_ms,d.batch_id,d.attempt_id HAVING count(*)=? AND min(d.batch_size)=count(*) AND max(d.batch_size)=count(*)`, replace, g.ID, g.EpisodeID, r.GrantID, len(exclude)).Scan(&out.Window)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && out.Window.Valid != (r.Spec.Window != nil) {
 			return out, ErrBotConflict
 		}
@@ -85,7 +88,7 @@ func AvailableBudget(ctx context.Context, q rowQuerier, g Goal, r Routine, ms in
 	err := q.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(req),0),coalesce(sum(tools),0),coalesce(sum(ms),0),coalesce(sum(ext),0),coalesce(sum(ext_ms),0) FROM (
   SELECT request_limit req,tool_limit tools,deadline_ms-started_ms ms,0 ext,0 ext_ms FROM goal_attempts WHERE goal_id=?1 AND state!='settled'
   UNION ALL SELECT r.max_requests,r.max_tools,r.max_ms,r.max_ext_dispatches,r.max_ext_ms FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id)
-   WHERE d.goal_id=?1 AND r.state IN ('conditional','held') AND r.dispatch_id<>?2)`, g.ID, replace).Scan(&v.Attempts, &v.Requests, &v.Tools, &v.ActiveMS, &v.ExtDispatches, &v.ExtWallMS)
+   WHERE d.goal_id=?1 AND r.state IN ('conditional','held') AND r.dispatch_id NOT IN (SELECT value FROM json_each(?2)))`, g.ID, replace).Scan(&v.Attempts, &v.Requests, &v.Tools, &v.ActiveMS, &v.ExtDispatches, &v.ExtWallMS)
 	if err != nil {
 		return out, err
 	}
@@ -146,7 +149,7 @@ func (b *BudgetAvailability) applyGrant(ctx context.Context, q rowQuerier, grant
 	 FROM routine_campaign_usage u LEFT JOIN goal_attempts a ON a.attempt_id=u.attempt_id AND a.state!='settled' AND u.attempts=0
 	 LEFT JOIN routine_usage r ON r.attempt_id=u.attempt_id
 	 LEFT JOIN bot_dispatch_reservations d ON d.dispatch_id=u.dispatch_id
-	 WHERE u.grant_id=?1 AND (u.dispatch_id IS NULL OR u.dispatch_id<>?2) AND `+where+`)
+	 WHERE u.grant_id=?1 AND (u.dispatch_id IS NULL OR u.dispatch_id NOT IN (SELECT value FROM json_each(?2))) AND `+where+`)
 	 SELECT coalesce(sum(attempts),0),coalesce(sum(requests),0),coalesce(sum(tools),0),coalesce(sum(active_ms),0),
 	 coalesce(sum(ext_dispatches),0),coalesce(sum(ext_wall_ms),0),count(DISTINCT episode_id) FILTER(WHERE attempts>0),count(*) FILTER(WHERE attempts>0 AND episode_id=?3)>0,
 	 coalesce(sum(attempts) FILTER(WHERE live),0),coalesce(sum(requests) FILTER(WHERE live),0),coalesce(sum(active_ms) FILTER(WHERE live),0),

@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 23
+	APIMinor = 24
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -93,6 +93,9 @@ const SchemaV122ID = "lc.hostapi.v1.22"
 
 // SchemaV123ID adds delegation, budget amendments and Target reconciliation.
 const SchemaV123ID = "lc.hostapi.v1.23"
+
+// SchemaV124ID adds atomic dispatch batches.
+const SchemaV124ID = "lc.hostapi.v1.24"
 
 // Transport kinds a handshake reports.
 const (

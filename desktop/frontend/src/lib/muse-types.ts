@@ -126,6 +126,9 @@ export type DispatchResult = { botId: string; orderId?: string; dispatchId?: str
 export type OrderDecisionRequest = { botId: string; orderId: string; expectedOrderRevision: number; expectedDigest: string };
 export type DispatchInstructionRequest = { botId: string; dispatchId: string; expectedControlRevision: number; instruction: string };
 export type DispatchHarnessView = { harness: string; configDigest?: string; reason?: string; model?: string; mode?: string; registered: boolean; probed: boolean; confirmed: boolean; admissible: boolean; steer: boolean; probedMs?: number };
+export type DispatchBatchSlot = { slotNo: number; orderId: string; expectedRevision: number; expectedDigest: string };
+export type DispatchStartBatchRequest = { botId: string; bindingId: string; slots: DispatchBatchSlot[]; external?: boolean };
+export type DispatchBatchResult = { botId: string; batchId: string; state: string; slots: { slotNo: number; dispatchId: string }[] };
 export type DispatchStartRequest = { botId: string; bindingId: string; workOrderRef: string; expectedOrderRevision: number; harness?: string };
 export type DispatchSteerRequest = { botId: string; dispatchId: string; expectedControlRevision: number; instructionRef: string };
 export type DispatchStopRequest = { botId: string; dispatchId: string; expectedControlRevision: number; reason: string };
@@ -325,6 +328,7 @@ export type MuseAPI = {
   DispatchInstruction: [DispatchInstructionRequest, DispatchResult, true];
   DispatchProbe: [DispatchHarnessRequest, DispatchHarnessView, true];
   DispatchStart: [DispatchStartRequest, DispatchResult, true];
+  DispatchStartBatch: [DispatchStartBatchRequest, DispatchBatchResult, true];
   DispatchSteer: [DispatchSteerRequest, DispatchResult, true];
   DispatchCancel: [DispatchStopRequest, DispatchResult, true];
   DispatchEffectResolve: [DispatchStopRequest, DispatchResult, true];

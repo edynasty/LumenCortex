@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,86 @@ import (
 	"github.com/edynasty/LumenCortex/provider"
 	"github.com/edynasty/LumenCortex/runtime"
 )
+
+func TestDispatchBatchSupersededPublishersRemainJoinable(t *testing.T) {
+	var b managedBot
+	var done []<-chan struct{}
+	for fence := int64(1); fence <= 3; fence++ {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done = append(done, ctx.Done())
+		b.registerDispatch("merge", fence, &dispatchWorker{cancel: cancel})
+	}
+	if len(b.dispatches) != 3 {
+		t.Fatal("lost a live publisher on repeated takeover")
+	}
+	for i, ch := range done {
+		select {
+		case <-ch:
+			if i == 2 {
+				t.Fatal("cancelled current publisher")
+			}
+		default:
+			if i != 2 {
+				t.Fatal("old publisher not stopped")
+			}
+		}
+	}
+}
+
+func TestDispatchBatchSharedColdTarget(t *testing.T) {
+	ctx := t.Context()
+	f := dispatchHome(t, &goalProvider{}, "managed")
+	pool := f.d.workspaces
+	client, err := f.d.clients.Authenticate(f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := f.bot.binding(ctx, client, f.start.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Close(ctx, client, f.workspace, true, func(*runtime.Engine) error { return nil }, func(*runtime.Engine) {}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := pool.dispatchTarget(ctx, client, binding, "a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.release()
+	limited, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	second, err := pool.dispatchTarget(limited, client, binding, "b", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.release()
+	if first.engine != second.engine || first.supervisor != second.supervisor || pool.Engines()[f.workspace] != nil {
+		t.Fatal("cold engine duplicated or leaked")
+	}
+	if err = first.release(); err != nil {
+		t.Fatal(err)
+	}
+	third, err := pool.dispatchTarget(limited, client, binding, "c", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer third.release()
+	if third.engine != second.engine {
+		t.Fatal("first peer tore down target")
+	}
+	if err = second.release(); err != nil {
+		t.Fatal(err)
+	}
+	if err = third.release(); err != nil {
+		t.Fatal(err)
+	}
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.byID[f.workspace] != nil {
+		t.Fatal("last holder failed to drain")
+	}
+}
 
 func TestDispatchManagedColdAndOrphanReceipt(t *testing.T) {
 	p := &goalProvider{replies: []string{"accepted"}}

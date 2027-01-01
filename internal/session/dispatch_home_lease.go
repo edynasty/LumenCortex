@@ -9,14 +9,14 @@ import (
 	"github.com/edynasty/LumenCortex/internal/dispatch"
 )
 
-// DispatchReservation projects the one live handoff into the existing
+// DispatchReservation projects all held handoffs into the existing
 // campaign budget view. Never mix post-settlement balances with a stale Goal.
 // Conditional reservations still belong to the running Home attempt.
 func (s *Store) DispatchReservation(ctx context.Context, g Goal) (RoutineQuota, error) {
 	var q RoutineQuota
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(r.max_requests,0),coalesce(r.max_tools,0),coalesce(r.max_ms,0)
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(sum(r.max_requests),0),coalesce(sum(r.max_tools),0),coalesce(sum(r.max_ms),0)
  FROM goals g LEFT JOIN (bot_dispatches d JOIN bot_dispatch_reservations r USING(dispatch_id))
- ON d.goal_id=g.goal_id AND r.state='held' WHERE g.goal_id=? AND g.revision=?`, g.ID, g.Revision).Scan(&q.Requests, &q.Tools, &q.ActiveMS)
+ ON d.goal_id=g.goal_id AND r.state='held' WHERE g.goal_id=? AND g.revision=? GROUP BY g.goal_id`, g.ID, g.Revision).Scan(&q.Requests, &q.Tools, &q.ActiveMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return q, ErrBotConflict
 	}
@@ -36,14 +36,18 @@ func waitAvailable(ctx context.Context, c *sql.Conn, goalID string) error {
 	return nil
 }
 
-// The scheduler only needs one instant. A live worker excludes all queued
-// starts; its expiry permits inspection and cleanup, never a second Start.
+// Only unexpired claims use capacity. With no free slot the next worker
+// wake is the earliest expiry, not an immediate spin on a queued row.
+const MaxDispatchWorkers = 4
+const dispatchDueRows = ` (d.owner<>'' OR (d.state IN ('queued','cancelling') AND EXISTS(SELECT 1 FROM bot_dispatch_outbox x WHERE x.dispatch_id=d.dispatch_id AND x.kind IN ('start','cancel')))) `
+const dispatchDueAt = `CASE WHEN d.owner<>'' THEN d.lease_ms ELSE max(d.created_ms,d.lease_ms) END`
+
 func (s *Store) NextDispatchDue(ctx context.Context) (time.Time, error) {
 	var due sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT min(at_ms) FROM (SELECT coalesce((SELECT lease_ms FROM bot_dispatches WHERE owner<>''),
- (SELECT min(max(created_ms,lease_ms)) FROM bot_dispatches WHERE state IN ('queued','cancelling') AND owner='')) AS at_ms
+	err := s.db.QueryRowContext(ctx, `SELECT min(at_ms) FROM (SELECT min(`+dispatchDueAt+`) AS at_ms FROM bot_dispatches d WHERE `+dispatchDueRows+`
+ AND (d.owner<>'' OR (SELECT count(*) FROM bot_dispatches WHERE owner<>'' AND lease_ms>?1)<?2)
  UNION ALL SELECT min(retry_ms) FROM bot_dispatch_outbox WHERE kind='ack'
- UNION ALL SELECT min(d.lease_ms) `+frozenDispatchFrom+`)`).Scan(&due)
+ UNION ALL SELECT min(d.lease_ms) `+frozenDispatchFrom+`)`, time.Now().UnixMilli(), MaxDispatchWorkers).Scan(&due)
 	if err != nil || !due.Valid {
 		return time.Time{}, err
 	}
@@ -59,13 +63,11 @@ func (s *Store) ClaimDispatch(ctx context.Context, owner string) (dispatch.Job, 
 	var out dispatch.Job
 	err := s.writeTx(ctx, func(c *sql.Conn) error {
 		ms := time.Now().UnixMilli()
-		j, err := scanDispatch(c.QueryRowContext(ctx, dispatchSQL+`WHERE d.owner<>'' OR (d.state IN ('queued','cancelling') AND d.lease_ms<=? AND EXISTS(SELECT 1 FROM bot_dispatch_outbox x WHERE x.dispatch_id=d.dispatch_id AND x.kind IN ('start','cancel')))
- ORDER BY d.owner<>'' DESC,d.state='cancelling' DESC,d.created_ms,d.dispatch_id LIMIT 1`, ms))
+		j, err := scanDispatch(c.QueryRowContext(ctx, dispatchSQL+`WHERE `+dispatchDueRows+` AND `+dispatchDueAt+`<=?1
+ AND (SELECT count(*) FROM bot_dispatches WHERE owner<>'' AND lease_ms>?1)<?2
+ ORDER BY `+dispatchDueAt+`,d.created_ms,d.slot_no,d.rowid LIMIT 1`, ms, MaxDispatchWorkers))
 		if err != nil {
 			return err
-		}
-		if j.UntilMS > ms {
-			return ErrNotFound
 		}
 		if j.Home != s.DBIncarnation() {
 			return ErrBotConflict
@@ -138,7 +140,7 @@ func dispatchAuthorized(ctx context.Context, c *sql.Conn, j dispatch.Job, ms int
 	if err != nil {
 		return err
 	}
-	if g.State != "waiting_dispatch" || g.EpisodeID != j.Order.EpisodeID || !g.Enabled || g.Desired != "active" {
+	if (g.State != "waiting_dispatch" && g.State != "running" && g.State != "ready") || g.EpisodeID != j.Order.EpisodeID || !g.Enabled || g.Desired != "active" {
 		return ErrBotAuthority
 	}
 	if j.Order.EnvelopeID != "" {
@@ -147,8 +149,8 @@ func dispatchAuthorized(ctx context.Context, c *sql.Conn, j dispatch.Job, ms int
 		}
 	}
 	var live bool
-	err = c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatch_waits w JOIN bot_dispatch_reservations b USING(dispatch_id) JOIN bot_dispatches d USING(dispatch_id)
- WHERE d.dispatch_id=? AND w.generation=? AND w.policy_revision=? AND w.state='waiting' AND b.state='held' AND b.episode_id=d.episode_id AND d.episode_id=? AND d.goal_id=? AND d.grant_id=?)`, j.ID, g.Revision, g.PolicyRevision, j.Order.EpisodeID, g.ID, j.Order.GrantID).Scan(&live)
+	err = c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatch_waits w JOIN bot_dispatch_reservations b USING(dispatch_id) JOIN bot_dispatches d USING(dispatch_id) JOIN goals g ON g.goal_id=d.goal_id
+ WHERE d.dispatch_id=? AND w.authority_epoch=g.authority_epoch AND g.desired='active' AND (g.state IN ('ready','running') OR (g.state='paused' AND g.reason='waiting_dispatch')) AND w.policy_revision=? AND w.state='waiting' AND b.state='held' AND b.episode_id=d.episode_id AND d.episode_id=? AND d.goal_id=? AND d.grant_id=?)`, j.ID, g.PolicyRevision, j.Order.EpisodeID, g.ID, j.Order.GrantID).Scan(&live)
 	if err != nil {
 		return err
 	}

@@ -98,7 +98,9 @@ type managedWorkspace struct {
 	idleClosing   bool // one idle-only attempt is active or its teardown remains unverified
 	idleChecking  bool
 
-	openDone chan struct{}
+	openDone       chan struct{}
+	managedOpening chan struct{}
+	managedReady   *dispatchTarget
 
 	engine      *runtime.Engine
 	supervisor  *runtime.RunSupervisor

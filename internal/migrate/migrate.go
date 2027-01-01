@@ -76,6 +76,7 @@ const publicationVersion = 52
 
 // delegationVersion replaces the manual-only publication guard with an exclusive choice.
 const delegationVersion = 53
+const batchesVersion = 54
 
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
@@ -336,8 +337,8 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('spec_version','acceptance_mode','base_oid','created_ms','candidate_tree','candidate_oid','seal_state','certificate','acceptance_certificate','worker_started_ms','verify_remaining_ms','verify_step'))=12
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='dispatch_private_delete'
 		 AND instr(sql,'acceptance_version=2')>0 AND instr(sql,'session_fenced')>0 AND instr(sql,'$.limits.verifyMs')>0)
-		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_live' AND sql LIKE '%ON bot_dispatches(goal_id) WHERE state NOT IN (''cancelled'',''blocked'',''failed'',''succeeded'')')
-		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_worker' AND sql LIKE '%ON bot_dispatches((1)) WHERE owner<>''''')))
+		AND (?1>=54 OR (EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_live' AND sql LIKE '%ON bot_dispatches(goal_id) WHERE state NOT IN (''cancelled'',''blocked'',''failed'',''succeeded'')')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_worker' AND sql LIKE '%ON bot_dispatches((1)) WHERE owner<>''''')))))
 		AND (?1 < 50 OR EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='bot_watch_source_fenced'
 		AND instr(sql,'FROM routines r WHERE r.goal_id=goals.goal_id')>0 AND instr(sql,'FROM routines r WHERE r.goal_id=g.goal_id')>0))
 		AND (?1 < 49 OR (SELECT count(*) FROM pragma_index_list('task_state_inbox') WHERE partial=1
@@ -355,7 +356,12 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (?1 < 46 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
 		('bot_work_orders','bot_execution_grants','bot_dispatches','bot_dispatch_waits','bot_dispatch_instructions','bot_dispatch_commands','bot_dispatch_events','bot_dispatch_outbox','bot_dispatch_reservations'))=9
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='routine_campaign_usage')
-		AND (SELECT count(*) FROM pragma_index_list('bot_dispatches') WHERE name IN ('idx_dispatch_live','idx_dispatch_worker') AND "unique"=1 AND partial=1)=2
+		AND ((?1<54 AND (SELECT count(*) FROM pragma_index_list('bot_dispatches')
+		 WHERE name IN ('idx_dispatch_live','idx_dispatch_worker') AND "unique"=1 AND partial=1)=2)
+		 OR (?1>=54 AND (SELECT count(*) FROM pragma_index_list('bot_dispatches')
+		 WHERE name IN ('idx_dispatch_goal_slot','idx_dispatch_batch') AND "unique"=1 AND partial=1)=2
+		 AND EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name='idx_dispatch_owner' AND "unique"=0 AND partial=1)
+		 AND NOT EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name IN ('idx_dispatch_live','idx_dispatch_worker'))))
 		AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dispatch_created','dispatch_transition','dispatch_grant_stop','dispatch_goal_stop','dispatch_authority_stop','dispatch_binding_stop','dispatch_private_delete'))=7))
 		AND (?1 < 45 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE type='table' AND name='routine_usage' AND strict=1)
 		AND (SELECT count(*) FROM pragma_table_info('routine_usage') WHERE name IN ('attempt_id','grant_id','episode_id','window_ms','attempts','requests','tools','active_ms','unknown_requests','unknown_ms'))=10
@@ -452,8 +458,8 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 			 'merge_envelope_binding','merge_envelope_immutable','target_hold_init','target_hold_admit','target_hold_issue',
 			 'routine_campaign_usage','notification_goal','notification_reconcile','delegation_envelope_stop','envelope_private_stop',
 			 'envelope_goal_stop','envelope_authority_stop','envelope_binding_stop') AND instr(?1,char(10)||sql||';')>0)=18
-			AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('idx_dispatch_live','idx_dispatch_worker')
-			 AND instr(?2,char(10)||sql||';')>0)=2
+			AND (?3>=54 OR (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('idx_dispatch_live','idx_dispatch_worker')
+			 AND instr(?2,char(10)||sql||';')>0)=2)
 			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='envelope_id' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)
 			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='work_unit_id' AND type='TEXT' AND "notnull"=1 AND dflt_value='''''')
 			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='contract_rev' AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')
@@ -481,12 +487,39 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 			 AND instr(sql,'CHECK(effect_unconfirmed IN (0,1))')>0
 			 AND instr(sql,'CHECK(effect_resolution IS NULL OR
  (json_valid(effect_resolution) AND json_type(effect_resolution)=''object'' AND length(CAST(effect_resolution AS BLOB))<=2048))')>0)`,
-			set.up[delegationVersion-1].sql, set.up[46-1].sql).Scan(&valid)
+			set.up[delegationVersion-1].sql, set.up[46-1].sql, version).Scan(&valid)
 		if err != nil {
 			return err
 		}
 		if !valid {
 			return fmt.Errorf("%w at version %d: expected delegation, accounting and Target holds (0053)", ErrSchemaMismatch, version)
+		}
+	}
+	if version >= batchesVersion {
+		err := q.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger') AND name IN (
+			 'idx_dispatch_goal_slot','idx_dispatch_owner','idx_dispatch_batch','idx_dispatch_notice','idx_merge_notice',
+			 'dispatch_notice','merge_notice','batch_aborted','dispatch_epoch_stop','dispatch_goal_stop',
+			 'dispatch_authority_stop','dispatch_binding_stop','target_paths_private','target_paths_clear')
+			 AND instr(?1,char(10)||sql||';')>0)=14
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goals' AND instr(sql,'authority_epoch INTEGER NOT NULL DEFAULT 1 CHECK(authority_epoch>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goal_episodes' AND instr(sql,'result_seq INTEGER NOT NULL DEFAULT 0 CHECK(result_seq>=0)')>0
+			 AND instr(sql,'consumed_seq INTEGER NOT NULL DEFAULT 0 CHECK(consumed_seq>=0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goal_attempts' AND instr(sql,'observed_seq INTEGER NOT NULL DEFAULT 0 CHECK(observed_seq>=0)')>0
+			 AND instr(sql,'delivered_seq INTEGER NOT NULL DEFAULT 0 CHECK(delivered_seq>=0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatches' AND instr(sql,'batch_id TEXT NOT NULL DEFAULT ''''')>0
+			 AND instr(sql,'batch_size INTEGER NOT NULL DEFAULT 1 CHECK(batch_size BETWEEN 1 AND 8)')>0
+			 AND instr(sql,'slot_no INTEGER NOT NULL DEFAULT 1 CHECK(slot_no BETWEEN 1 AND 8)')>0
+			 AND instr(sql,'result_seq INTEGER CHECK(result_seq>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_merges' AND instr(sql,'result_seq INTEGER CHECK(result_seq>0)')>0
+			 AND instr(sql,'ordinal INTEGER NOT NULL DEFAULT 1 CHECK(ordinal BETWEEN 1 AND 8)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_waits' AND instr(sql,'authority_epoch INTEGER NOT NULL DEFAULT 1 CHECK(authority_epoch>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dispatch_tickets' AND instr(sql,'write_paths TEXT CHECK(write_paths IS NULL OR (json_valid(write_paths) AND json_type(write_paths)=''array''))')>0)`, set.up[batchesVersion-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected dispatch batch fences and result cursors (0054)", ErrSchemaMismatch, version)
 		}
 	}
 	return nil

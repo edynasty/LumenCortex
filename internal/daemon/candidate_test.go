@@ -321,7 +321,7 @@ func testIssuedPublicationRecovery(t *testing.T, f *dispatchFixture, j dispatch.
 }
 
 func TestDispatchCandidateNative(t *testing.T) {
-	for _, mode := range []string{"final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift"} {
+	for _, mode := range []string{"batch", "final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			delivery := strings.HasPrefix(mode, "delivery")
@@ -352,7 +352,7 @@ func TestDispatchCandidateNative(t *testing.T) {
 			final := ""
 			var verify int64
 			switch mode {
-			case "final_sha256", "revoke":
+			case "final_sha256", "revoke", "batch":
 				c.Mode = "final_sha256"
 				final = config.Digest([]byte(p.replies[0]))
 			case "report_keys":
@@ -490,6 +490,41 @@ func TestDispatchCandidateNative(t *testing.T) {
 			}
 			cas := hostapi.OrderCASV2{BotID: id, OrderID: o.OrderID, ExpectedRevision: o.Revision, ExpectedDigest: o.Digest}
 			botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchAuthorizeV2, cas, "authorize_v2")
+			if mode == "batch" {
+				spec.Objective = "return the second report"
+				second := botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchPrepareOrderV2, hostapi.PrepareOrderRequestV2{BotID: id, Spec: spec}, "prepare_other")
+				botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchAuthorizeV2, hostapi.OrderCASV2{BotID: id, OrderID: second.OrderID, ExpectedRevision: second.Revision, ExpectedDigest: second.Digest}, "approve_other")
+				q := hostapi.DispatchStartBatchRequest{BotID: id, BindingID: spec.BindingID, Slots: []hostapi.DispatchBatchSlot{{SlotNo: 8, OrderID: o.OrderID, ExpectedRevision: o.Revision, ExpectedDigest: o.Digest}, {SlotNo: 3, OrderID: second.OrderID, ExpectedRevision: second.Revision, ExpectedDigest: second.Digest}}}
+				q.Slots[1].ExpectedRevision++
+				if _, he, _ := callDaemonRPC[hostapi.DispatchBatchResult](t, f.cli, f.token, hostapi.MethodDispatchStartBatch, q, f.meta("stale_batch")); he == nil {
+					t.Fatal("stale tail admitted")
+				}
+				q.Slots[1].ExpectedRevision--
+				db := f.d.globalReceipts.db
+				if _, err := db.ExecContext(ctx, `CREATE TRIGGER lose_batch BEFORE UPDATE ON host_command_receipts WHEN NEW.command_id='batch' AND NEW.phase='settled' BEGIN SELECT RAISE(ABORT,'lost batch'); END`); err != nil {
+					t.Fatal(err)
+				}
+				if _, he, _ := callDaemonRPC[hostapi.DispatchBatchResult](t, f.cli, f.token, hostapi.MethodDispatchStartBatch, q, f.meta("batch")); he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+					t.Fatalf("lost batch receipt: %v", he)
+				}
+				if _, err := db.ExecContext(ctx, `DROP TRIGGER lose_batch`); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.d.recoverGlobalReceipts(ctx); err != nil {
+					t.Fatal(err)
+				}
+				r := botRPC[hostapi.DispatchBatchResult](t, f.botFixture, hostapi.MethodDispatchStartBatch, q, "batch")
+				if r.State != "queued" || r.BatchID == "" || len(r.Slots) != 2 || r.Slots[0].SlotNo != 8 || r.Slots[1].SlotNo != 3 || r.Slots[0].DispatchID == r.Slots[1].DispatchID {
+					t.Fatal("lost sparse membership", r)
+				}
+				for i, v := range r.Slots {
+					j, err := f.bot.engine.BotStore().Dispatch(ctx, v.DispatchID)
+					if err != nil || j.Order.ID != q.Slots[i].OrderID {
+						t.Fatal("recovered wrong order", v, err)
+					}
+				}
+				return
+			}
 			if mode == "revoke" {
 				r := botRPC[hostapi.OrderReceiptV2](t, f.botFixture, hostapi.MethodDispatchRevokeV2, cas, "revoke_v2")
 				if r.State != "revoked" || len(p.calls()) != 0 {

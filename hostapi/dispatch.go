@@ -50,7 +50,7 @@ var v118Catalog = []Method{
 
 func IsDispatchMethod(name string) bool {
 	switch name {
-	case MethodDelegationPrepare, MethodDelegationAuthorize, MethodDelegationList, MethodDelegationRevoke, MethodDispatchMerge, MethodDispatchMerges, MethodDispatchCancelMerge, MethodDispatchResolveMerge:
+	case MethodDispatchStartBatch, MethodDelegationPrepare, MethodDelegationAuthorize, MethodDelegationList, MethodDelegationRevoke, MethodDispatchMerge, MethodDispatchMerges, MethodDispatchCancelMerge, MethodDispatchResolveMerge:
 		return true
 	case MethodDispatchPrepareOrderV2, MethodDispatchWorkOrderV2, MethodDispatchAuthorizeV2, MethodDispatchStartV2, MethodDispatchRevokeV2, MethodDispatchEvidenceV2:
 		return true
@@ -76,7 +76,7 @@ func DispatchRequired(method string) []string {
 	}
 	caps := []string{CapBotInspect, CapBotBindingManage, CapDispatchInspect}
 	switch method {
-	case MethodDelegationPrepare, MethodDelegationAuthorize, MethodDispatchPrepareOrderV2, MethodDispatchAuthorizeV2, MethodDispatchStartV2, MethodDispatchMerge:
+	case MethodDispatchStartBatch, MethodDelegationPrepare, MethodDelegationAuthorize, MethodDispatchPrepareOrderV2, MethodDispatchAuthorizeV2, MethodDispatchStartV2, MethodDispatchMerge:
 		return append(caps, CapBotInteract, CapBotMemoryRead, CapGoalInspect, CapBotManage, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent)
 	case MethodDispatchPrepareOrder, MethodDispatchAuthorize, MethodDispatchStart:
 		return append(caps, CapBotManage, CapBotInteract, CapBotMemoryRead, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent)

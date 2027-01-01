@@ -45,30 +45,40 @@ func recoverPublicationWaits(ctx context.Context, c *sql.Conn, botID string, ms 
 	return nil
 }
 
-// A waiting row is the single-slot consumption fence. Only the current
-// episode can spend it; there are no synthetic result sequence numbers.
+// Waiting rows are the publication and per-decision settlement fences.
 type publicationSlot struct {
+	batch                                                                                       string
+	sequence                                                                                    int64
+	authorized                                                                                  bool
 	dispatchID, outcome, reason, grant, reservation, decision, mergeID, mergeState, mergeReason string
 	envelope, envelopeState, observedOID, mergeEnvelope                                         string
-	policy, generation, expiresMS                                                               int64
+	policy, expiresMS                                                                           int64
 	draft                                                                                       bool
 }
 
-func readPublicationSlot(ctx context.Context, c *sql.Conn, g Goal) (publicationSlot, error) {
-	var s publicationSlot
-	err := c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.state,d.reason,a.state,coalesce(r.state,''),w.decision,w.policy_revision,w.generation,w.direct_draft,
+func readPublicationSlots(ctx context.Context, c *sql.Conn, g Goal) ([]publicationSlot, error) {
+	rows, err := c.QueryContext(ctx, `SELECT d.batch_id,coalesce(m.result_seq,d.result_seq,0),d.dispatch_id,d.state,d.reason,a.state,coalesce(r.state,''),w.decision,w.policy_revision,w.authority_epoch=(SELECT authority_epoch FROM goals WHERE goal_id=d.goal_id),w.direct_draft,
  coalesce(m.merge_id,''),coalesce(m.state,''),coalesce(m.reason,''),coalesce(m.envelope_id,''),coalesce(json_extract(m.verify_step,'$.observedOid'),''),
  coalesce(o.envelope_id,''),coalesce(e.state,''),coalesce(e.expires_ms,0)
  FROM bot_dispatches d JOIN bot_dispatch_waits w USING(dispatch_id) JOIN bot_execution_grants a USING(grant_id)
  JOIN bot_work_orders o ON o.order_id=d.order_id LEFT JOIN bot_delegation_envelopes e ON e.envelope_id=o.envelope_id
  LEFT JOIN bot_dispatch_reservations r ON r.dispatch_id=d.dispatch_id AND r.episode_id=d.episode_id
  LEFT JOIN bot_dispatch_merges m ON m.rowid=(SELECT rowid FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id ORDER BY rowid DESC LIMIT 1)
- WHERE d.goal_id=? AND d.episode_id=? AND w.state='waiting' ORDER BY d.rowid DESC LIMIT 1`, g.ID, g.EpisodeID).Scan(
-		&s.dispatchID, &s.outcome, &s.reason, &s.grant, &s.reservation, &s.decision, &s.policy, &s.generation, &s.draft, &s.mergeID, &s.mergeState, &s.mergeReason, &s.mergeEnvelope, &s.observedOID, &s.envelope, &s.envelopeState, &s.expiresMS)
-	if errors.Is(err, sql.ErrNoRows) {
-		return s, nil
+ WHERE d.goal_id=? AND d.episode_id=? AND w.state='waiting'
+ ORDER BY max(coalesce(m.result_seq,d.result_seq,0)) OVER (PARTITION BY d.batch_id),d.batch_id,d.slot_no`, g.ID, g.EpisodeID)
+	if err != nil {
+		return nil, err
 	}
-	return s, err
+	defer rows.Close()
+	var out []publicationSlot
+	for rows.Next() {
+		var s publicationSlot
+		if err = rows.Scan(&s.batch, &s.sequence, &s.dispatchID, &s.outcome, &s.reason, &s.grant, &s.reservation, &s.decision, &s.policy, &s.authorized, &s.draft, &s.mergeID, &s.mergeState, &s.mergeReason, &s.mergeEnvelope, &s.observedOID, &s.envelope, &s.envelopeState, &s.expiresMS); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 func publicationDenied(err error) bool {
@@ -106,12 +116,25 @@ func reduceAfterFact(ctx context.Context, c *sql.Conn, id string, ms int64) erro
 	if err = reconciliationFacts(ctx, c, g, &f); err != nil {
 		return err
 	}
-	if g.ActiveAttempt != "" || g.Desired != "active" || !g.Enabled || !dispatchWait(g.State) && g.State != "ready" && g.State != "waiting_event" {
+	if g.Desired != "active" || !g.Enabled || g.ActiveAttempt == "" && !dispatchWait(g.State) && g.State != "ready" && g.State != "waiting_event" {
 		return writeAlertGeneration(ctx, c, g, ReduceGoal(g, f, ms), ms)
 	}
-	s, err := readPublicationSlot(ctx, c, g)
+	slots, err := readPublicationSlots(ctx, c, g)
 	if err != nil {
 		return err
+	}
+	var s publicationSlot
+	multi := len(slots) > 1 || len(slots) == 1 && slots[0].batch != ""
+	if !multi && len(slots) == 1 {
+		s = slots[0]
+	}
+	if g.ActiveAttempt != "" {
+		if multi && g.State == "running" {
+			if err = projectBatches(ctx, c, g, slots, &f, ms); err != nil {
+				return err
+			}
+		}
+		return writeAlertGeneration(ctx, c, g, ReduceGoal(g, f, ms), ms)
 	}
 	if g.EpisodeID != "" {
 		if err = c.QueryRowContext(ctx, `SELECT high_water,stall_count FROM goal_episodes WHERE goal_id=? AND episode_id=?`, g.ID, g.EpisodeID).Scan(&f.HighWater, &f.Stalls); err != nil {
@@ -124,7 +147,7 @@ func reduceAfterFact(ctx context.Context, c *sql.Conn, id string, ms int64) erro
 		}
 		f.StopReason = "authority_revoked"
 	}
-	if f.StopReason == "" && ms >= g.Limits.DeadlineMS && s.mergeState != "applied" && s.mergeState != "issuing" && s.mergeState != "outcome_unknown" && s.reservation != "held" {
+	if !multi && f.StopReason == "" && ms >= g.Limits.DeadlineMS && s.mergeState != "applied" && s.mergeState != "issuing" && s.mergeState != "outcome_unknown" && s.reservation != "held" {
 		f.BudgetReason = "budget_deadline"
 		return applyReduction(ctx, c, g, s, f, ReduceGoal(g, f, ms), ms)
 	}
@@ -145,7 +168,11 @@ func reduceAfterFact(ctx context.Context, c *sql.Conn, id string, ms int64) erro
 			return err
 		}
 		f.BudgetReason, f.NextWindowMS = b.Reason, min(b.NextWindowMS, g.Limits.DeadlineMS)
-		auto, err = projectSlot(ctx, c, g, s, &f, ms)
+		if multi {
+			err = projectBatches(ctx, c, g, slots, &f, ms)
+		} else {
+			auto, err = projectSlot(ctx, c, g, s, &f, ms)
+		}
 		if err != nil {
 			return err
 		}
@@ -161,6 +188,131 @@ func reduceAfterFact(ctx context.Context, c *sql.Conn, id string, ms int64) erro
 		}
 	}
 	return applyReduction(ctx, c, g, s, f, d, ms)
+}
+
+// projectBatches folds waits in immutable decision groups. Publication is
+// enqueued independently of the PM turn. Only the fenced turn may consume
+// notices or close a group while it owns the Goal.
+func projectBatches(ctx context.Context, c *sql.Conn, g Goal, slots []publicationSlot, f *ReductionFacts, ms int64) error {
+	var consumed, produced, latest int64
+	if err := c.QueryRowContext(ctx, `SELECT consumed_seq,result_seq FROM goal_episodes WHERE episode_id=?`, g.EpisodeID).Scan(&consumed, &produced); err != nil {
+		return err
+	}
+	f.Unread = produced > consumed
+	var running, revoked, progress, unresolved bool
+	for len(slots) > 0 {
+		end := 1
+		for end < len(slots) && slots[0].batch != "" && slots[end].batch == slots[0].batch {
+			end++
+		}
+		group := slots[:end]
+		slots = slots[end:]
+		closed, advanced := true, false
+		var bits int64
+		for _, s := range group {
+			f.DirectDraft = f.DirectDraft || s.draft
+			if s.reservation == "held" || s.reservation == "conditional" {
+				running, f.Live, closed = true, true, false
+				continue
+			}
+			if s.mergeState == "issuing" || s.mergeState == "outcome_unknown" || s.reservation == "frozen" {
+				unresolved = unresolved || s.mergeState == "outcome_unknown" || s.mergeState == "issuing"
+				closed = false
+				continue
+			}
+			var one ReductionFacts
+			auto, err := projectSlot(ctx, c, g, s, &one, ms)
+			if err != nil {
+				return err
+			}
+			if one.AutoPublish && ms < g.Limits.DeadlineMS {
+				if err = queueAutomaticPublication(ctx, c, g, auto.Job, auto, ms); err != nil {
+					if !publicationDenied(err) {
+						return err
+					}
+					revoked = true
+				} else {
+					f.Live, closed = true, false
+				}
+				continue
+			}
+			if one.Live || s.mergeState == "queued" || s.mergeState == "verifying" || s.mergeState == "staged" {
+				f.Live, closed = true, false
+				continue
+			}
+			if one.Candidate && (s.mergeID == "" || s.mergeEnvelope == "") {
+				f.Candidate, closed = true, false
+				continue
+			}
+			switch one.StopReason {
+			case "reservation_mismatch", "usage_overflow", "session_fenced", "source_fenced", "proof_changed":
+				f.StopReason = one.StopReason
+			case "dispatch_revoked", "envelope_revoked":
+				revoked = true
+			}
+			advanced = advanced || one.TreeChanged || one.DriftAdvanced
+			if one.CurrentValid {
+				bits |= one.CurrentBits
+			}
+			// High water is historical. Only a single subject in actual completion
+			// order can discharge this Goal, including a red successor to a green head.
+			if (s.mergeState == "applied" || !g.Acceptance.Delivery && s.outcome == "succeeded") && s.sequence > latest {
+				latest = s.sequence
+				f.CurrentValid, f.Criteria, f.CurrentBits = one.CurrentValid, one.Criteria, one.CurrentBits
+			}
+		}
+		if !closed || g.ActiveAttempt != "" {
+			continue
+		}
+		if advanced || bits&^f.HighWater != 0 {
+			f.Stalls = 0
+		} else {
+			f.Stalls++
+		}
+		f.HighWater |= bits
+		progress = true
+		for _, s := range group {
+			if err := updateOne(ctx, c, `UPDATE bot_dispatch_waits SET state=CASE WHEN (SELECT result_seq FROM bot_dispatches WHERE dispatch_id=?1)<=?2 THEN 'consumed' ELSE 'ready' END,decision='batch_settled' WHERE dispatch_id=?1 AND state='waiting'`, []any{s.dispatchID, consumed}); err != nil {
+				return err
+			}
+		}
+	}
+	if progress {
+		if err := updateOne(ctx, c, `UPDATE goal_episodes SET high_water=?,stall_count=? WHERE episode_id=? AND state='active'`, []any{f.HighWater, f.Stalls, g.EpisodeID}); err != nil {
+			return err
+		}
+	}
+	if revoked && !f.Live && !f.Candidate && !f.Unconfirmed && !f.CurrentValid && f.StopReason == "" {
+		f.StopReason = "dispatch_revoked"
+		if err := projectContinuation(ctx, c, g, f, ms); err != nil {
+			return err
+		}
+	}
+	// A publisher with no remaining workers has priority over a paid turn.
+	// A live worker still gets wake-on-any and can coexist with the controller.
+	if f.DirectDraft || !running && f.Live {
+		f.Unread = false
+	}
+	// Until an uncertain CAS is resolved, neither a manual candidate nor a
+	// queued sibling can advance this same ref. Workers can still finish.
+	if unresolved && !running {
+		f.Live, f.Candidate = false, false
+	}
+	// Another batch may have closed while this one was still publishing. Never
+	// accept its predecessor's bitmap, even if the earlier wait settles last.
+	if g.Acceptance.Delivery && progress && !f.Live && !f.Candidate && !f.Unconfirmed && f.StopReason == "" {
+		var head publicationSlot
+		err := c.QueryRowContext(ctx, `SELECT m.merge_id,d.state,r.state FROM bot_dispatch_merges m JOIN bot_dispatches d USING(dispatch_id) JOIN bot_dispatch_reservations r USING(dispatch_id)
+   WHERE m.episode_id=? AND m.state='applied' AND m.result_seq>? ORDER BY m.result_seq DESC LIMIT 1`, g.EpisodeID, latest).Scan(&head.mergeID, &head.outcome, &head.reservation)
+		if err == nil {
+			f.CurrentValid = false
+			return projectApplied(ctx, c, g, head, f)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
 }
 
 func projectSlot(ctx context.Context, c *sql.Conn, g Goal, s publicationSlot, f *ReductionFacts, ms int64) (dispatch.Merge, error) {
@@ -197,7 +349,7 @@ func projectSlot(ctx context.Context, c *sql.Conn, g Goal, s publicationSlot, f 
 			return auto, projectContinuation(ctx, c, g, f, ms)
 		}
 	case s.reservation == "held" || s.reservation == "conditional":
-		if g.State == "waiting_dispatch" && s.generation != g.Revision {
+		if !s.authorized {
 			f.StopReason = "dispatch_revoked"
 			break
 		}
@@ -300,7 +452,7 @@ func projectContinuation(ctx context.Context, c *sql.Conn, g Goal, f *ReductionF
 	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_delegation_envelopes WHERE goal_id=?1 AND (state='active' OR revision>2)),
  EXISTS(SELECT 1 FROM bot_work_orders o JOIN bot_execution_grants a USING(order_id) WHERE o.goal_id=?1 AND o.envelope_id IS NULL AND a.state='active' AND a.expires_ms>?2
  AND (o.episode_id IS NULL OR o.episode_id=?3) AND NOT EXISTS(SELECT 1 FROM bot_dispatches d WHERE d.order_id=o.order_id)),
- EXISTS(SELECT 1 FROM bot_dispatch_waits w JOIN bot_dispatches d USING(dispatch_id) WHERE d.goal_id=?1 AND d.episode_id=?3 AND w.state='ready')`, g.ID, ms, g.EpisodeID).Scan(&wasDelegated, &manual, &f.Unread)
+ EXISTS(SELECT 1 FROM goal_episodes WHERE goal_id=?1 AND episode_id=?3 AND result_seq>consumed_seq)`, g.ID, ms, g.EpisodeID).Scan(&wasDelegated, &manual, &f.Unread)
 	if err != nil {
 		return err
 	}
@@ -459,6 +611,11 @@ func applyReduction(ctx context.Context, c *sql.Conn, g Goal, s publicationSlot,
 		if _, err := c.ExecContext(ctx, `UPDATE goal_episodes SET state=?,high_water=?,stall_count=? WHERE goal_id=? AND episode_id=? AND state='active'`, episode, d.HighWater, d.Stalls, g.ID, g.EpisodeID); err != nil {
 			return err
 		}
+		if d.Accepted {
+			if _, err := c.ExecContext(ctx, `UPDATE bot_dispatch_waits SET state='closed',decision='terminal_archived' WHERE state='ready' AND dispatch_id IN (SELECT dispatch_id FROM bot_dispatches WHERE episode_id=? AND batch_id<>'')`, g.EpisodeID); err != nil {
+				return err
+			}
+		}
 		if d.Accepted && g.Mode == "watch" {
 			if _, err := c.ExecContext(ctx, `UPDATE goal_events SET state='consumed' WHERE episode_id=? AND state='assigned'`, g.EpisodeID); err != nil {
 				return err
@@ -472,13 +629,6 @@ func applyReduction(ctx context.Context, c *sql.Conn, g Goal, s publicationSlot,
 			wait = "ready"
 		}
 		if err := updateOne(ctx, c, `UPDATE bot_dispatch_waits SET state=?,decision=? WHERE dispatch_id=? AND state='waiting'`, []any{wait, d.State, s.dispatchID}); err != nil {
-			return err
-		}
-	}
-	if d.State == "waiting_dispatch" && s.reservation == "held" && s.generation == g.Revision {
-		// C still fences the sole live owner with the Goal revision. Only the
-		// matching generation follows an alert-only change, never a stale wait.
-		if err := updateOne(ctx, c, `UPDATE bot_dispatch_waits SET generation=? WHERE dispatch_id=? AND state='waiting' AND generation=?`, []any{g.Revision + 1, s.dispatchID, g.Revision}); err != nil {
 			return err
 		}
 	}

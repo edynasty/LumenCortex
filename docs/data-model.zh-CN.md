@@ -63,7 +63,17 @@ $L=10,S=2,U=0,R=6$ 时仅剩 2。用量已知、效果未确认时冻结该行�
 
 Target 将执行者退出和检出清理分开；取消不证明任一事实。`session.Store.ResolveDispatchHold` 封住旧 owner 并在本地结算命令；只有已证未启动才能补签缺失的零用量取消回执。`report_contract_drift` 停止受管 Worker，不认证其输出。`runtime.RunSupervisor.RespawnDriftedTask` 沿用父级工作单元；第二个版本仍漂移须转人工。
 
-**计划中：Slices D–E。** 多槽及逐图 `PurposeVision` 回退尚未启用。规划请求数如下：
+**已实现：Slice D（0054、Host 1.24）。** `session.startGroup` 接受同一 Goal、Episode、Target、基线下 1–8 个不同槽位。成员数不等于最大槽号。`session.settleStagedDispatch` 按完整原始调用核对，包括 ID 内的 `#`。提升时 `session.revalidateGroup` 调用 `session.AvailableBudget`，计数或毫秒逐维满足：
+
+$$
+Q_{B,d}=\sum_{i\in B}Q_{i,d}\le L_d-S_d-U_d-R_{\neg B,d}.
+$$
+
+只排除本批将被替换的原条件预留。提升失败整批释放；提升后逐槽结算一次。`session.Store.ClaimMerge` 对同一交付引用按可运行操作的入队时间、槽号、插入顺序串行仲裁。未核销的签发阻断该引用；冲突补偿不倒退兄弟已发布的提交。
+
+`session.appendDispatchNotices` 在 Claim 快照内取 4,096 字节能容纳的最长连续前缀。`session.consumeDispatchPage` 只在携带该页的主请求安全结算时推进：$C_{old}\le D\le O\le R$，有凭证时 $C_{new}=D$，否则 $C_{new}=C_{old}$（依次为 `consumed_seq`、`delivered_seq`、`observed_seq`、`result_seq`，单位为 Episode 内序号）。`session.projectBatches` 按已结决策计停滞，不按 Worker 数或唤醒次数计。调度修订不等于授权代次。
+
+**计划中：Slice E。** 逐图 `PurposeVision` 回退尚未启用。规划请求数如下：
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

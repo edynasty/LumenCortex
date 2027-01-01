@@ -107,7 +107,14 @@ func TestDelegationAdmissionSubtractsExistingHold(t *testing.T) {
 // rows: a new envelope must suffice for the first control run.
 func envelopeFixture(t *testing.T, auto bool) (*Store, Goal, dispatch.EnvelopeCommand) {
 	t.Helper()
+	return signedEnvelopeFixture(t, auto, 1)
+}
+func signedEnvelopeFixture(t *testing.T, auto bool, slots int) (*Store, Goal, dispatch.EnvelopeCommand) {
+	t.Helper()
 	s, p := goalFixture(t)
+	if slots > 1 {
+		p.Limits.Attempts, p.Limits.Requests, p.Limits.Tools = 25, 25, 20
+	}
 	ctx := t.Context()
 	b := BotBinding{ID: "binding", BotID: p.BotID, AuthorityRevision: p.AuthorityRevision, WorkspaceID: "work", DBIncarnation: "db", CanonicalPath: t.TempDir()}
 	if err := s.PutBotBinding(ctx, b); err != nil {

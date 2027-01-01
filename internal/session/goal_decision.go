@@ -258,6 +258,35 @@ func finishGoal(ctx context.Context, c *sql.Conn, l GoalLease, reason string, re
 	if err != nil {
 		return err
 	}
+	// Consume only a prefix proved visible in an answered physical request.
+	page, err := consumeDispatchPage(ctx, c, a, reason == "" && !unresolved && g.Desired == "active" && g.Enabled && (f.status == "completed" && f.block == "" || handoff == "waiting_dispatch"))
+	if err != nil {
+		return err
+	}
+	if g.AcceptanceVersion == 2 && g.Desired == "active" && g.Enabled && card == "" && reason == "" {
+		var batch bool
+		if err = c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatches d JOIN bot_dispatch_waits w USING(dispatch_id) WHERE d.episode_id=? AND d.batch_id<>'' AND w.state='waiting')`, g.EpisodeID).Scan(&batch); err != nil {
+			return err
+		}
+		if batch || page && (recovering || f.block == "" || handoff == "waiting_dispatch") {
+			// Drop only this fenced owner. Nothing can claim the intermediate row:
+			// the same writer folds concurrent completions and any newly staged work.
+			if err = updateOne(ctx, c, `UPDATE goals SET state='ready',reason='dispatch_result',due_ms=?,active_attempt=NULL,revision=revision+1,updated_ms=? WHERE goal_id=? AND active_attempt=? AND fence=?`, []any{ms, ms, g.ID, a.ID, l.Fence}); err != nil {
+				return err
+			}
+			if err = reduceAfterFact(ctx, c, g.ID, ms); err != nil {
+				return err
+			}
+			resolved, err := readGoal(ctx, c, g.ID)
+			if err != nil {
+				return err
+			}
+			if err = updateOne(ctx, c, `UPDATE goal_attempts SET reason=? WHERE attempt_id=?`, []any{resolved.Reason, a.ID}); err != nil {
+				return err
+			}
+			return updateOne(ctx, c, `INSERT INTO goal_decisions(attempt_id,state,reason,evidence,stalls,decided_ms) SELECT ?,?,?,?,stall_count,? FROM goal_episodes WHERE episode_id=?`, []any{a.ID, resolved.State, resolved.Reason, f.bits, ms, a.EpisodeID})
+		}
+	}
 	state, episode := "blocked", "active"
 	var generation any
 	var projection ReductionFacts

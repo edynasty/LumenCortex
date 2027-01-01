@@ -92,6 +92,14 @@ func parseWorkspace(tool string, raw json.RawMessage) (dispatch.Command, workspa
 		}
 		cmd.Action, cmd.Derivation = "derive", d
 	case "workspace_dispatch":
+		var batch struct {
+			BindingID string               `json:"bindingId"`
+			Slots     []dispatch.BatchSlot `json:"slots"`
+		}
+		if decodeSentinel(raw, &batch) == nil && idRE.MatchString(batch.BindingID) && validBatch(batch.Slots) {
+			cmd.Action, cmd.BindingID, cmd.Slots = "batch", batch.BindingID, batch.Slots
+			break
+		}
 		var p struct {
 			BindingID string `json:"bindingId"`
 			OrderID   string `json:"workOrderRef"`
@@ -175,6 +183,22 @@ func (s *Store) WorkspaceReceipt(ctx context.Context, l GoalLease, stage *Sentin
 		}
 		r := workspaceItem{BindingID: env.BindingID, WorkspaceID: env.WorkspaceID, State: "authorized", OrderID: stage.ID, Revision: 1, Harness: d.Harness}
 		body, err := json.Marshal(r)
+		if err != nil || len(body) > 2048 {
+			return "", ErrInvalid
+		}
+		return string(body), nil
+	}
+	if cmd.Action == "batch" {
+		for _, v := range cmd.Slots {
+			o, err := readDispatchOrder(ctx, c, v.OrderID)
+			if err != nil {
+				return "", err
+			}
+			if o.GoalID != a.GoalID || o.EpisodeID != a.EpisodeID || o.BindingID != cmd.BindingID || o.EnvelopeID == "" || o.State != "authorized" || o.Revision != v.Revision || v.Digest != "" && o.Digest != v.Digest {
+				return "", ErrBotConflict
+			}
+		}
+		body, err := json.Marshal(batchReceipt(stage.ID, "staged", cmd.Slots))
 		if err != nil || len(body) > 2048 {
 			return "", ErrInvalid
 		}

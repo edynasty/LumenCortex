@@ -71,6 +71,7 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodDispatchPrepareOrderV2: {MethodDispatchPrepareOrderV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.prepareOrderV2"},
 	MethodDispatchWorkOrderV2:    {MethodDispatchWorkOrderV2, ExposureIPC, MutationNone, false, "bot.dispatch.workOrderV2"},
 	MethodDispatchAuthorizeV2:    {MethodDispatchAuthorizeV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.authorizeV2"},
+	MethodDispatchStartBatch:     {MethodDispatchStartBatch, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.startBatch"},
 	MethodDispatchStartV2:        {MethodDispatchStartV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.startV2"},
 	MethodDispatchRevokeV2:       {MethodDispatchRevokeV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.revokeV2"},
 	MethodDispatchEvidenceV2:     {MethodDispatchEvidenceV2, ExposureIPC, MutationNone, false, "bot.dispatch.evidenceV2"},

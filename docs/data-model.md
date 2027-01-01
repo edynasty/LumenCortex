@@ -63,7 +63,17 @@ For $L=10,S=2,U=0,R=6$, 2 remain, not 8. A known bill with unconfirmed effects f
 
 The Target distinguishes executor exit from checkout cleanup. Cancellation alone proves neither. `session.Store.ResolveDispatchHold` fences the old owner and settles a local command; only proven non-start permits a missing zero-use cancellation receipt. `report_contract_drift` stops a managed worker without certifying its output. `runtime.RunSupervisor.RespawnDriftedTask` reuses the parent work unit; a second drifting revision needs human review.
 
-**Planned: Slices D–E.** Multiple slots and per-image `PurposeVision` fallback are not enabled. The proposed request count is:
+**Implemented: Slice D (0054, Host 1.24).** `session.startGroup` admits 1–8 distinct slots from one Goal, Episode, Target and base. Count members, not the largest ordinal. `session.settleStagedDispatch` checks the entire original call, even when its ID contains `#`. `session.revalidateGroup` uses `session.AvailableBudget` at promotion. For each dimension (counts or milliseconds):
+
+$$
+Q_{B,d}=\sum_{i\in B}Q_{i,d}\le L_d-S_d-U_d-R_{\neg B,d}.
+$$
+
+Exclude only the original conditional rows being replaced. Failure releases the whole staged group; after promotion, settle each slot once. `session.Store.ClaimMerge` serializes each delivery ref by eligible enqueue time, ordinal and insertion order. An unresolved issue fences the ref. Never rewind an applied sibling to compensate for a conflict.
+
+`session.appendDispatchNotices` takes the longest contiguous prefix fitting 4,096 bytes, up to the claim snapshot. `session.consumeDispatchPage` advances only on safe settlement of a main request carrying that page: $C_{old}\le D\le O\le R$, $C_{new}=D$ on proof, otherwise $C_{new}=C_{old}$ (`consumed_seq`, `delivered_seq`, `observed_seq`, `result_seq`, in episode sequence numbers). `session.projectBatches` counts stalls once per closed decision, not per worker or wake. A scheduler revision is not an authority epoch.
+
+**Planned: Slice E.** Per-image `PurposeVision` fallback is not enabled. The proposed request count is:
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

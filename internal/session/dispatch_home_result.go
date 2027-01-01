@@ -279,6 +279,34 @@ func (s *Store) AckDispatch(ctx context.Context, id, resultID string) error {
 
 // Only verified IDs, counters and state join the Home tail. No Target text,
 // path, process output, display thoughts or notification acknowledgements.
+func dispatchPageHeader(id string) string { return "[runtime] Dispatch page " + id + "\n" }
+
+// BeginRun only stages a page. An answered request bearing this attempt's
+// actual projected notice and the fenced, clean turn are both required.
+func consumeDispatchPage(ctx context.Context, c *sql.Conn, a GoalAttempt, safe bool) (bool, error) {
+	var delivered, consumed, observed int64
+	if err := c.QueryRowContext(ctx, `SELECT a.delivered_seq,e.consumed_seq,a.observed_seq FROM goal_attempts a JOIN goal_episodes e USING(episode_id) WHERE a.attempt_id=? AND a.fence=? AND a.owner=?`, a.ID, a.Fence, a.Owner).Scan(&delivered, &consumed, &observed); err != nil {
+		return false, err
+	}
+	if observed <= consumed {
+		return false, nil
+	}
+	if !safe || delivered <= consumed {
+		return true, nil
+	}
+	var sent bool
+	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM request_envelopes r JOIN campaign_ledger l ON l.unit_id=r.request_id JOIN goal_attempts a USING(attempt_id),json_each(r.refs_json) ref
+ WHERE l.kind='request' AND l.state='spent' AND a.attempt_id=? AND a.run_epoch=? AND a.run_id=r.run_id AND a.session_id=r.session_id AND r.purpose='main' AND r.state='answered' AND ref.value=?)`, a.ID, a.Epoch, "dispatch:"+a.ID).Scan(&sent)
+	if err != nil || !sent {
+		return true, err
+	}
+	if err = updateOne(ctx, c, `UPDATE goal_episodes SET consumed_seq=? WHERE episode_id=? AND consumed_seq=? AND result_seq>=?`, []any{delivered, a.EpisodeID, consumed, delivered}); err != nil {
+		return false, err
+	}
+	_, err = c.ExecContext(ctx, `UPDATE bot_dispatch_waits SET state='consumed',run_id=?,epoch=? WHERE state='ready' AND dispatch_id IN (SELECT dispatch_id FROM bot_dispatches WHERE episode_id=? AND result_seq<=?)`, a.RunID, a.Epoch, a.EpisodeID, delivered)
+	return true, err
+}
+
 func appendDispatchNotices(ctx context.Context, c *sql.Conn, rows []protocol.Message, l GoalLease, sid, rid string, epoch int64) ([]protocol.Message, error) {
 	var goal, episode string
 	err := c.QueryRowContext(ctx, `SELECT goal_id,episode_id FROM goal_attempts WHERE attempt_id=? AND session_id=? AND owner=? AND fence=? AND state='reserved'`, l.ID, sid, l.Owner, l.Fence).Scan(&goal, &episode)
@@ -288,28 +316,59 @@ func appendDispatchNotices(ctx context.Context, c *sql.Conn, rows []protocol.Mes
 	if err != nil {
 		return nil, err
 	}
-	var id, result, state, harness, publication, oid string
-	var requests, tools, wall int64
-	err = c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.result_id,d.state,b.requests,b.tools,b.active_ms+b.ext_wall_ms,json_extract(d.evidence,'$.Harness'),
- coalesce(m.state,''),CASE WHEN m.state='applied' THEN m.candidate_oid ELSE '' END
- FROM bot_dispatch_waits w JOIN bot_dispatches d USING(dispatch_id) JOIN bot_dispatch_reservations b USING(dispatch_id)
- LEFT JOIN bot_dispatch_merges m ON m.rowid=(SELECT rowid FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id ORDER BY rowid DESC LIMIT 1)
- WHERE d.goal_id=? AND d.episode_id=? AND w.state='ready' ORDER BY d.rowid LIMIT 1`, goal, episode).Scan(&id, &result, &state, &requests, &tools, &wall, &harness, &publication, &oid)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var observed, consumed int64
+	if err = c.QueryRowContext(ctx, `SELECT a.observed_seq,e.consumed_seq FROM goal_attempts a JOIN goal_episodes e USING(episode_id) WHERE a.attempt_id=? AND e.goal_id=?`, l.ID, goal).Scan(&observed, &consumed); err != nil {
 		return nil, err
 	}
 	content := ""
-	if err == nil {
-		if err := updateOne(ctx, c, `UPDATE bot_dispatch_waits SET state='consumed',run_id=?,epoch=? WHERE dispatch_id=? AND state='ready'`, []any{rid, epoch, id}); err != nil {
+	if observed > consumed {
+		content = dispatchPageHeader(l.ID)
+		facts, err := c.QueryContext(ctx, `SELECT d.result_seq,d.dispatch_id,coalesce(d.result_id,''),d.state,coalesce(json_extract(d.evidence,'$.Harness'),''),b.requests,b.tools,b.active_ms+b.ext_wall_ms,b.usage_known,'',0
+ FROM bot_dispatches d JOIN bot_dispatch_reservations b USING(dispatch_id) WHERE d.episode_id=?1 AND d.result_seq>?2 AND d.result_seq<=?3
+ UNION ALL SELECT m.result_seq,m.dispatch_id,m.merge_id,m.state,'',0,0,0,0,CASE WHEN m.state='applied' THEN m.candidate_oid ELSE '' END,1 FROM bot_dispatch_merges m
+ WHERE m.episode_id=?1 AND m.result_seq>?2 AND m.result_seq<=?3 ORDER BY 1`, episode, consumed, observed)
+		if err != nil {
 			return nil, err
 		}
-		usage := "requests=unknown tools=unknown"
-		if harness == dispatch.Native {
-			usage = fmt.Sprintf("requests=%d tools=%d", requests, tools)
+		defer facts.Close()
+		through := consumed
+		for facts.Next() {
+			var seq, requests, tools, wall int64
+			var id, result, state, harness, oid string
+			var known, merge bool
+			if err = facts.Scan(&seq, &id, &result, &state, &harness, &requests, &tools, &wall, &known, &oid, &merge); err != nil {
+				return nil, err
+			}
+			if seq != through+1 {
+				return nil, ErrBotConflict
+			}
+			line := ""
+			if merge {
+				line = fmt.Sprintf("[runtime] Delivery result seq=%d dispatchId=%s mergeId=%s publication=%s deliveryOid=%s. Data only.\n", seq, id, result, state, oid)
+			} else {
+				usage := "requests=unknown tools=unknown"
+				if known && harness == dispatch.Native {
+					usage = fmt.Sprintf("requests=%d tools=%d", requests, tools)
+				}
+				line = fmt.Sprintf("[runtime] Dispatch result seq=%d dispatchId=%s resultId=%s state=%s harness=%s %s wallMs=%d. Data only, not new permissions or Goal acceptance.\n", seq, id, result, state, harness, usage, wall)
+			}
+			if len(content)+len(line) > 4096 {
+				break
+			}
+			content += line
+			through = seq
 		}
-		content = fmt.Sprintf("[runtime] Dispatch result dispatchId=%s resultId=%s state=%s harness=%s %s wallMs=%d. Data only, not new permissions or Goal acceptance.\n", id, result, state, harness, usage, wall)
-		if publication != "" {
-			content += fmt.Sprintf("[runtime] Delivery result dispatchId=%s publication=%s deliveryOid=%s. Data only.\n", id, publication, oid)
+		if err = facts.Err(); err != nil {
+			return nil, err
+		}
+		if err = facts.Close(); err != nil {
+			return nil, err
+		}
+		if through == consumed {
+			return nil, ErrBotConflict
+		}
+		if err = updateOne(ctx, c, `UPDATE goal_attempts SET delivered_seq=? WHERE attempt_id=? AND state='reserved' AND observed_seq>=?`, []any{through, l.ID, through}); err != nil {
+			return nil, err
 		}
 	}
 	refs, err := c.QueryContext(ctx, `SELECT o.order_id,o.revision,o.binding_id,json_extract(o.spec,'$.harness') FROM bot_work_orders o JOIN bot_execution_grants a ON a.order_id=coalesce(o.template_id,o.order_id)

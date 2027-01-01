@@ -142,6 +142,9 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 		if _, err := c.ExecContext(ctx, `INSERT INTO goal_attempts(attempt_id,goal_id,episode_id,ordinal,owner,fence,lease_ms,policy_revision,started_ms,deadline_ms,request_limit,tool_limit,state,session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'reserved',?)`, a.ID, id, a.EpisodeID, a.Ordinal, a.Owner, a.Fence, a.LeaseMS, a.PolicyRevision, ms, a.DeadlineMS, a.RequestLimit, a.ToolLimit, a.SessionID); err != nil {
 			return err
 		}
+		if err := updateOne(ctx, c, `UPDATE goal_attempts SET observed_seq=(SELECT result_seq FROM goal_episodes WHERE episode_id=?) WHERE attempt_id=?`, []any{g.EpisodeID, a.ID}); err != nil {
+			return err
+		}
 		if metered {
 			if err := updateOne(ctx, c, `INSERT INTO routine_usage(attempt_id,grant_id,episode_id,window_ms) VALUES(?,?,?,?)`, []any{a.ID, r.GrantID, a.EpisodeID, budget.Window}); err != nil {
 				return err

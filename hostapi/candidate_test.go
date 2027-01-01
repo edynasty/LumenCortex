@@ -126,3 +126,18 @@ func TestDelegationContract(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchBatchContract(t *testing.T) {
+	const name = "bot.dispatch.startBatch"
+	m, ok := LookupMethod(name)
+	if !ok || !IsDispatchMethod(name) || MethodAvailableAt(m, 23) || !MethodAvailableAt(m, 24) {
+		t.Fatal("missing minor 24 batch boundary")
+	}
+	got := append(DispatchRequired(name), m.Capability)
+	slices.Sort(got)
+	want := []string{CapBotInspect, CapBotBindingManage, CapDispatchInspect, CapBotInteract, CapBotMemoryRead, CapGoalInspect, CapDispatchExecute, CapBotManage, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent}
+	slices.Sort(want)
+	if !slices.Equal(slices.Compact(got), want) {
+		t.Fatal("batch capability drift", got)
+	}
+}

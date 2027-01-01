@@ -15,8 +15,8 @@ import (
 // generation changes, source withdrawal and policy changes still fence writes.
 func publicationAuthority(ctx context.Context, c *sql.Conn, m dispatch.Merge, j dispatch.Job, g Goal, ms int64) error {
 	o := j.Order
-	if ms >= m.DeadlineMS || ms >= g.Limits.DeadlineMS || !g.Enabled || g.Desired != "active" || g.ActiveAttempt != "" ||
-		!dispatchWait(g.State) && !(m.State == "queued" && g.State == "ready" && g.Reason == "reduce_pending") || !g.Acceptance.Delivery || g.AcceptanceVersion != 2 ||
+	if ms >= m.DeadlineMS || ms >= g.Limits.DeadlineMS || !g.Enabled || g.Desired != "active" ||
+		!dispatchWait(g.State) && g.State != "ready" && g.State != "running" || !g.Acceptance.Delivery || g.AcceptanceVersion != 2 ||
 		m.VerifyMS < 1 || m.VerifyMS > 86400000 || m.RemainingMS > m.VerifyMS || !dispatch.ValidOID(m.ExpectedOldOID) || len(m.ExpectedOldOID) != len(m.SourceCommit) ||
 		g.ID != m.GoalID || g.EpisodeID != m.EpisodeID || g.BindingID != m.BindingID || m.TargetRef != "refs/lcx/delivery/"+g.ID ||
 		j.ID != m.DispatchID || j.State != "succeeded" || o.GoalID != g.ID || o.EpisodeID != g.EpisodeID || o.BindingID != g.BindingID ||
@@ -24,7 +24,7 @@ func publicationAuthority(ctx context.Context, c *sql.Conn, m dispatch.Merge, j 
 		dispatch.OrderDigest(o) != o.Digest || j.Evidence == nil || j.Evidence.Certificate == nil || j.Evidence.Certificate.SubjectOID != m.SourceCommit || j.Evidence.Certificate.TreeOID != m.SourceTree {
 		return ErrBotAuthority
 	}
-	if err := checkCandidateOrder(ctx, c, o.Spec, g); err != nil {
+	if err := checkAdmittedCandidate(o.Spec, g); err != nil {
 		return err
 	}
 	if o.EnvelopeID != "" {
@@ -73,7 +73,7 @@ func publicationAuthority(ctx context.Context, c *sql.Conn, m dispatch.Merge, j 
  AND o.issuer=a.client_id AND o.authority_revision=a.revision AND b.state='active' AND b.authority_revision=a.revision
  AND b.workspace_id=o.workspace_id AND b.db_incarnation=o.incarnation AND b.scope_generation=o.scope_generation
  AND d.result_id=? AND coalesce(o.envelope_id,'')=? AND r.episode_id=d.episode_id AND r.usage_known AND r.effect_confirmed
- AND w.policy_revision=? AND w.state='waiting' AND w.decision='' AND r.state='settled' AND NOT EXISTS(
+ AND w.authority_epoch=(SELECT authority_epoch FROM goals WHERE goal_id=d.goal_id) AND w.policy_revision=? AND w.state='waiting' AND w.decision='' AND r.state='settled' AND NOT EXISTS(
  SELECT 1 FROM source_fences WHERE scope_kind IN ('session','privacy') AND scope_ref IN (?,e.session_id)))`, j.ID, DBIncarnationKey, j.Evidence.ResultID, o.EnvelopeID, g.PolicyRevision, g.ControlSessionID).Scan(&valid)
 	if err != nil {
 		return err
@@ -174,7 +174,7 @@ func (s *Store) ClaimMerge(ctx context.Context, owner string, leaseMS int64) (di
 	err := s.writeTx(ctx, func(c *sql.Conn) error {
 		ms := time.Now().UnixMilli()
 		var id string
-		err := c.QueryRowContext(ctx, `SELECT m.merge_id`+claimableMerge+` AND m.lease_ms<=? ORDER BY m.state='issuing' DESC,m.created_ms,m.merge_id LIMIT 1`, ms).Scan(&id)
+		err := c.QueryRowContext(ctx, `SELECT m.merge_id`+claimableMerge+` AND m.lease_ms<=? ORDER BY m.created_ms,m.ordinal,m.rowid LIMIT 1`, ms).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			// A never-approved candidate also has an absolute expiry. This
 			// wake belongs to the publication worker, not the model scheduler.

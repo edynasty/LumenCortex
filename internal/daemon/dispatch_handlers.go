@@ -15,6 +15,8 @@ import (
 
 func dispatchBotID(req any) string {
 	switch p := req.(type) {
+	case *hostapi.DispatchStartBatchRequest:
+		return p.BotID
 	case *hostapi.PrepareEnvelopeRequest:
 		return p.BotID
 	case *hostapi.EnvelopeCAS:
@@ -87,6 +89,8 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	caps := slices.Concat(required, hostapi.DispatchRequired(name))
 	external := false
 	switch q := p.(type) {
+	case *hostapi.DispatchStartBatchRequest:
+		external = q.External
 	case *hostapi.PrepareEnvelopeRequest:
 		external = q.Spec.ExternalFallback
 	case *hostapi.EnvelopeCAS:
@@ -217,6 +221,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, session.ErrInvalid
 	}
 	cmd := dispatch.Command{Action: strings.TrimPrefix(name, "bot.dispatch."), BotID: b.id, Actor: c.ClientID, AuthorityRevision: b.authority.Revision, OperationID: session.NativeCommandID(effect.base, s.DBIncarnation()), IntentDigest: effect.base.IntentDigest}
+	if req, ok := p.(*hostapi.DispatchStartBatchRequest); ok {
+		return m.startDispatchBatch(ctx, b, c, cmd, *req)
+	}
 	if strings.HasSuffix(name, "V2") {
 		cmd.ContractMinor = 21
 		cmd.Action = strings.TrimSuffix(cmd.Action, "V2")

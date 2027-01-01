@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -74,10 +75,18 @@ func insertTargetTicket(ctx context.Context, c *sql.Conn, j dispatch.Job, sessio
 			base = o.Candidate.BaseOID
 		}
 	}
+	var scope any
+	if state == "preparing" {
+		raw, err := json.Marshal(append([]string{}, o.Paths...))
+		if err != nil {
+			return err
+		}
+		scope = string(raw)
+	}
 	_, err := c.ExecContext(ctx, `INSERT INTO dispatch_tickets(home,dispatch_id,owner,fence,until_ms,order_id,digest,harness,state,
-	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest, spec_version,acceptance_mode,base_oid,created_ms,verify_remaining_ms,contract_rev)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
-		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256, o.Version(), o.AcceptanceMode(), base, created, o.Limits.VerifyMS, o.ContractRev)
+	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest, spec_version,acceptance_mode,base_oid,created_ms,verify_remaining_ms,contract_rev,write_paths)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
+		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256, o.Version(), o.AcceptanceMode(), base, created, o.Limits.VerifyMS, o.ContractRev, scope)
 	return err
 }
 
@@ -126,6 +135,9 @@ func (s *Store) PrepareDispatchTarget(ctx context.Context, j dispatch.Job, sessi
 		}
 		if held {
 			return ErrFenced
+		}
+		if err := checkWriteScope(ctx, c, j.Order.Paths, `SELECT write_paths FROM dispatch_tickets WHERE workspace_id=? AND state IN ('preparing','running')`, j.Order.WorkspaceID); err != nil {
+			return err
 		}
 		if err := insertTargetTicket(ctx, c, j, sessionID, checkoutID, "preparing"); err != nil {
 			return err
