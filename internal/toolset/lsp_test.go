@@ -11,15 +11,22 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/lsp"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// fakeLSPServer is the testdata language server, built once for the package: the go tool does not
-// build testdata with ./..., and the guard tests must talk to a real process over real pipes.
-var fakeLSPServer string
+// fakeLSPServer is the testdata language server, built lazily once per test binary: the go tool
+// does not build testdata with ./..., and the guard tests must talk to a real process over real
+// pipes. Building lazily avoids paying a go-build on -test.list or shards without LSP tests.
+var (
+	fakeLSPOnce   sync.Once
+	fakeLSPDir    string
+	fakeLSPServer string
+	fakeLSPErr    error
+)
 
 func TestMain(m *testing.M) {
 	// The re-executed MCP helper exits directly on EOF and never uses LSP.
@@ -27,25 +34,38 @@ func TestMain(m *testing.M) {
 	if os.Getenv("LCX_TOOLSET_MCP_HELPER") == "1" {
 		os.Exit(m.Run())
 	}
-	dir, err := os.MkdirTemp("", "lc-toolset-lsp-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	_, file, _, _ := runtime.Caller(0)
-	pkgDir := filepath.Dir(file)
-	path := filepath.Join(dir, "fake-lsp")
-	build := exec.Command("go", "build", "-o", path, "../lsp/testdata/fakeserver")
-	build.Dir = pkgDir
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build ../lsp/testdata/fakeserver: %v\n%s", err, out)
-		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	fakeLSPServer = path
 	code := m.Run()
-	_ = os.RemoveAll(dir)
+	if fakeLSPDir != "" {
+		_ = os.RemoveAll(fakeLSPDir)
+	}
 	os.Exit(code)
+}
+
+func requireFakeLSPServer(t *testing.T) string {
+	t.Helper()
+	fakeLSPOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "lc-toolset-lsp-")
+		if err != nil {
+			fakeLSPErr = err
+			return
+		}
+		_, file, _, _ := runtime.Caller(0)
+		pkgDir := filepath.Dir(file)
+		path := filepath.Join(dir, "fake-lsp")
+		build := exec.Command("go", "build", "-o", path, "../lsp/testdata/fakeserver")
+		build.Dir = pkgDir
+		if out, err := build.CombinedOutput(); err != nil {
+			_ = os.RemoveAll(dir)
+			fakeLSPErr = fmt.Errorf("build ../lsp/testdata/fakeserver: %v\n%s", err, out)
+			return
+		}
+		fakeLSPDir = dir
+		fakeLSPServer = path
+	})
+	if fakeLSPErr != nil {
+		t.Fatal(fakeLSPErr)
+	}
+	return fakeLSPServer
 }
 
 func fileURIOf(path string) string {
@@ -90,7 +110,7 @@ func lspSet(t *testing.T, opts Options, serverArgs ...string) *Set {
 	manager, err := lsp.NewManager(lsp.Options{
 		Workspace: opts.Workspace,
 		Servers: []lsp.LanguageServer{{
-			Language: "go", Name: "fake", Command: fakeLSPServer, Args: serverArgs, Extensions: []string{".go"},
+			Language: "go", Name: "fake", Command: requireFakeLSPServer(t), Args: serverArgs, Extensions: []string{".go"},
 		}},
 	})
 	if err != nil {

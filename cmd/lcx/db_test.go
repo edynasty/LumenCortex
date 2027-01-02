@@ -146,22 +146,22 @@ func TestDowngradeToOneThenReopenReupgrades(t *testing.T) {
 	}
 }
 
-// TestDBCommandDispatchesBeforeOpen runs the real binary: `db downgrade` must reach the schema
-// administration path without an ordinary Open first creating, locking or migrating the workspace.
-// On an empty workspace Open would create .lumencortex/lumencortex.db; the command must not.
+// TestDBCommandDispatchesBeforeOpen runs main() in a child process: `db downgrade` must reach the
+// schema administration path without an ordinary Open first creating, locking or migrating the
+// workspace. On an empty workspace Open would create .lumencortex/lumencortex.db; the command must not.
 func TestDBCommandDispatchesBeforeOpen(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "lcx")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	runLCX := func(dir string, args ...string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "LCX_TEST_RUN_MAIN=1")
+		return cmd
 	}
 
 	// A private state root, so "nothing was created" is checkable.
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
 	empty := t.TempDir()
-	cmd := exec.Command(bin, "db", "downgrade", "--to", "0")
-	cmd.Dir = empty
+	cmd := runLCX(empty, "db", "downgrade", "--to", "0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err == nil {
@@ -183,8 +183,7 @@ func TestDBCommandDispatchesBeforeOpen(t *testing.T) {
 	rootState := engine.StateInfo().Path
 	engine.Close()
 	before := stateHash(t, rootState)
-	cmd = exec.Command(bin, "db", "downgrade", "--to", "0")
-	cmd.Dir = root
+	cmd = runLCX(root, "db", "downgrade", "--to", "0")
 	stderr.Reset()
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err == nil {
@@ -197,8 +196,7 @@ func TestDBCommandDispatchesBeforeOpen(t *testing.T) {
 		t.Error("the refused downgrade changed the workspace")
 	}
 
-	cmd = exec.Command(bin, "db")
-	cmd.Dir = root
+	cmd = runLCX(root, "db")
 	if err := cmd.Run(); err == nil {
 		t.Error("`db` without a subcommand succeeded")
 	}

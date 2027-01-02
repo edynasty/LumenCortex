@@ -20,7 +20,19 @@ import (
 )
 
 func TestBotRevocationStopsOnlyTheBoundTurn(t *testing.T) {
-	for _, source := range []string{"trust", "patch", "offline", "offline-final", "offline-recovery", "scope", "scope-gap", "client", "grants", "profile", "binding", "incarnation", "cancel", "shutdown"} {
+	runBotRevocationModes(t, "trust", "patch", "offline", "offline-final", "offline-recovery")
+}
+
+func TestBotRevocationStopsOnlyTheBoundTurnScopesAndGrants(t *testing.T) {
+	runBotRevocationModes(t, "scope", "scope-gap", "client", "grants", "profile")
+}
+
+func TestBotRevocationStopsOnlyTheBoundTurnLifecycle(t *testing.T) {
+	runBotRevocationModes(t, "binding", "incarnation", "cancel", "shutdown")
+}
+
+func runBotRevocationModes(t *testing.T, sources ...string) {
+	for _, source := range sources {
 		t.Run(source, func(t *testing.T) {
 			ctx := t.Context()
 			p := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}

@@ -130,3 +130,35 @@ func TestD5CanonicalAuthorityRejectsNoncanonical(t *testing.T) {
 		}
 	}
 }
+
+func TestBootstrapCatalogBank(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(base, "v2", ".meta")
+	if err := os.MkdirAll(meta, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.BootstrapCatalogBank("v2/.meta", 256); err != nil {
+		t.Fatalf("initial bootstrap: %v", err)
+	}
+	// Idempotent on re-run and leases remain usable.
+	if err := r.BootstrapCatalogBank("v2/.meta", 256); err != nil {
+		t.Fatalf("repeat bootstrap: %v", err)
+	}
+	lease, err := r.TryCatalogLease("v2/.meta/lease-ff.lock", false, false)
+	if err != nil {
+		t.Fatalf("lease after bootstrap: %v", err)
+	}
+	defer lease.Close()
+	// Contended bank descriptor must fail closed rather than silently succeeding.
+	if err := r.BootstrapCatalogBank("v2/.meta", 256); err == nil {
+		t.Fatal("bootstrap succeeded while lease-ff.lock was held")
+	}
+}

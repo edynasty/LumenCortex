@@ -450,6 +450,62 @@ func (r *Root) TryCatalogLease(path string, bootstrap, stage bool) (*CatalogLeas
 	}
 	return &CatalogLease{parent: parent, file: f, name: name, staging: stage}, nil
 }
+
+// BootstrapCatalogBank creates and validates the fixed bank of empty lock
+// descriptors (lease-00.lock .. lease-<count-1>.lock) inside dir, syncing the
+// private parent directory once rather than per descriptor.
+func (r *Root) BootstrapCatalogBank(dir string, count int) error {
+	if count < 0 || count > 256 {
+		return errors.New("invalid catalog bank count")
+	}
+	parts, err := components(dir, false)
+	if err != nil {
+		return err
+	}
+	r.mu.RLock()
+	pfd, err := r.dir(parts, false)
+	r.mu.RUnlock()
+	if err != nil {
+		return err
+	}
+	parent := os.NewFile(uintptr(pfd), "catalog-private-parent")
+	defer parent.Close()
+	if err = checkPrivateParent(pfd); err != nil {
+		return err
+	}
+	flags := unix.O_RDWR | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_NOFOLLOW
+	for i := range count {
+		name := fmt.Sprintf("lease-%02x.lock", i)
+		fd, err := unix.Openat(pfd, name, flags|unix.O_CREAT|unix.O_EXCL, 0600)
+		if errors.Is(err, unix.EEXIST) {
+			fd, err = unix.Openat(pfd, name, flags, 0)
+		}
+		if err != nil {
+			return err
+		}
+		if err = exactCatalogFile(pfd, name, fd); err != nil {
+			_ = unix.Close(fd)
+			return err
+		}
+		if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			_ = unix.Close(fd)
+			return err
+		}
+		if err = exactCatalogFile(pfd, name, fd); err != nil {
+			_ = unix.Close(fd)
+			return err
+		}
+		if err = unix.Close(fd); err != nil {
+			return err
+		}
+	}
+	if count > 0 {
+		if err = parent.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 func (l *CatalogLease) Revalidate() error {
 	if l == nil || l.file == nil || l.parent == nil {
 		return os.ErrClosed

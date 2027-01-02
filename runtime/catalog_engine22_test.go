@@ -330,12 +330,9 @@ func e22setup(t *testing.T) catalog22Setup {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for i := 0; i < 256; i++ {
-		l, e := rf.TryCatalogLease(fmt.Sprintf("v2/.meta/lease-%02x.lock", i), true, false)
-		if e != nil {
-			t.Fatal(e)
-		}
-		l.Close()
+	if e = rf.BootstrapCatalogBank("v2/.meta", 256); e != nil {
+		rf.Close()
+		t.Fatal(e)
 	}
 	rf.Close()
 	zero := e22u(0)

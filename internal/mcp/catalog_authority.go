@@ -92,14 +92,8 @@ func (j rootJournal) bootstrap() error {
 	if _, e = l.ReadAuthority("manifest.v2"); !errors.Is(e, os.ErrNotExist) {
 		return errAuthorityUnknown
 	}
-	for i := range 256 {
-		bank, err := j.fs.TryCatalogLease(fmt.Sprintf("v2/.meta/lease-%02x.lock", i), true, false)
-		if err != nil {
-			return err
-		}
-		if err = bank.Close(); err != nil {
-			return err
-		}
+	if e = j.fs.BootstrapCatalogBank("v2/.meta", 256); e != nil {
+		return e
 	}
 	r, e := freshRoot(j.key)
 	if e != nil {

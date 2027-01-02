@@ -32,6 +32,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -116,13 +118,226 @@ var (
 	downRE = regexp.MustCompile(`^(\d{4})_[A-Za-z0-9_]+\.down\.sql$`)
 )
 
+var (
+	embeddedOnce sync.Once
+	embeddedVal  *Set
+	embeddedErr  error
+	embeddedPtr  atomic.Pointer[Set]
+
+	freshTemplateMu   sync.Mutex
+	freshTemplateData []byte
+)
+
 // Embedded loads the migrations compiled into the binary.
 func Embedded() (*Set, error) {
-	sub, err := fs.Sub(embedded, "sql")
+	embeddedOnce.Do(func() {
+		sub, err := fs.Sub(embedded, "sql")
+		if err != nil {
+			embeddedErr = err
+			return
+		}
+		embeddedVal, embeddedErr = Load(sub)
+		if embeddedErr == nil {
+			embeddedPtr.Store(embeddedVal)
+		}
+	})
+	return embeddedVal, embeddedErr
+}
+
+const freshInitTemp = dbFile + ".init.tmp"
+
+// embeddedFreshTemplate builds the canonical empty latest-schema SQLite image
+// once per process by running the real embedded migration sequence from 0 to
+// Latest(), then cleanly truncating the WAL so the file is self-contained.
+// Transient TMPDIR failures are not latched so later opens can retry.
+func embeddedFreshTemplate(set *Set) ([]byte, error) {
+	freshTemplateMu.Lock()
+	defer freshTemplateMu.Unlock()
+	if freshTemplateData != nil {
+		return freshTemplateData, nil
+	}
+	dir, err := os.MkdirTemp("", "lcx-migrate-tmpl-*")
 	if err != nil {
 		return nil, err
 	}
-	return Load(sub)
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, dbFile)
+	if err := buildFreshEmbeddedDB(context.Background(), path, set); err != nil {
+		return nil, err
+	}
+	v, err := checkVersion(context.Background(), path, set)
+	if err != nil {
+		return nil, err
+	}
+	if v != set.Latest() {
+		return nil, fmt.Errorf("fresh template reached version %d, want %d", v, set.Latest())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	freshTemplateData = data
+	return freshTemplateData, nil
+}
+
+func buildFreshEmbeddedDB(ctx context.Context, path string, set *Set) error {
+	db, err := openDB(path)
+	if err != nil {
+		return err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	if err := useWAL(ctx, conn); err != nil {
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA secure_delete = ON`); err != nil {
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	for _, m := range set.up {
+		if err := runStep(ctx, conn, m.sql, m.name, m.version, nil); err != nil {
+			_ = conn.Close()
+			_ = db.Close()
+			return err
+		}
+	}
+	complete, err := truncateCheckpoint(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	if !complete {
+		_ = conn.Close()
+		_ = db.Close()
+		return errors.New("fresh template WAL checkpoint did not complete")
+	}
+	return errors.Join(conn.Close(), db.Close())
+}
+
+// installFreshTemplate atomically publishes a pre-migrated empty latest-schema
+// database under exclusive db.lock, running any fresh-safe hooks against the
+// private temporary copy before rename. Crash before rename leaves no database;
+// crash after rename leaves a complete, durable latest-schema database.
+func installFreshTemplate(ctx context.Context, path, stateDir string, set *Set, data []byte, hooks []StepHook) error {
+	tmp := filepath.Join(stateDir, freshInitTemp)
+	cleanup := func() {
+		_ = os.Remove(tmp + "-wal")
+		_ = os.Remove(tmp + "-shm")
+		_ = os.Remove(tmp)
+	}
+	cleanup()
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if len(hooks) == 0 {
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			cleanup()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if len(hooks) > 0 {
+		if err := applyFreshHooks(ctx, tmp, set, hooks); err != nil {
+			cleanup()
+			return err
+		}
+		sf, err := os.OpenFile(tmp, os.O_RDWR, 0)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		syncErr := sf.Sync()
+		closeErr := sf.Close()
+		if err := errors.Join(syncErr, closeErr); err != nil {
+			cleanup()
+			return err
+		}
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		cleanup()
+		return err
+	}
+	return syncDir(stateDir)
+}
+
+func applyFreshHooks(ctx context.Context, path string, set *Set, hooks []StepHook) error {
+	// path is a private pre-rename temporary copy; installFreshTemplate fsyncs
+	// the file and parent directory before and after rename, so avoid duplicate
+	// intermediate fsyncs inside this temporary connection.
+	tmpDSN := fmt.Sprintf("%s?_busy_timeout=%d&_foreign_keys=on&_synchronous=OFF", SQLiteFileURI(path), busyTimeoutMS)
+	db, err := sql.Open("sqlite3", tmpDSN)
+	if err != nil {
+		return err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	for _, m := range set.up {
+		for _, hook := range hooks {
+			if hook.Version != m.version {
+				continue
+			}
+			if err := hook.Run(ctx, conn); err != nil {
+				rollback(conn)
+				_ = conn.Close()
+				_ = db.Close()
+				return fmt.Errorf("migration %s: %w", m.name, err)
+			}
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		rollback(conn)
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	complete, err := truncateCheckpoint(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		_ = db.Close()
+		return err
+	}
+	if !complete {
+		_ = conn.Close()
+		_ = db.Close()
+		return errors.New("fresh template hook WAL checkpoint did not complete")
+	}
+	return errors.Join(conn.Close(), db.Close())
+}
+
+func allFreshSafe(hooks []StepHook) bool {
+	for _, hook := range hooks {
+		if !hook.AllowOnFreshTemplate {
+			return false
+		}
+	}
+	return true
 }
 
 // Load reads NNNN_name.sql from the root of fsys and NNNN_name.down.sql from its down/ directory. The
@@ -682,6 +897,23 @@ func upgradeLocked(ctx context.Context, path, stateDir string, set *Set, hooks .
 	if v == set.Latest() && pending != markerVacuum {
 		return v, v, nil
 	}
+	if v == 0 && pending == markerNone && allFreshSafe(hooks) && testHookAfterCommit == nil && set != nil && set == embeddedPtr.Load() {
+		_, dbErr := os.Stat(path)
+		_, walErr := os.Stat(path + "-wal")
+		if errors.Is(dbErr, fs.ErrNotExist) && errors.Is(walErr, fs.ErrNotExist) {
+			if err := ctx.Err(); err != nil {
+				return 0, 0, err
+			}
+			// If TMPDIR template creation fails transiently, fall through to step-by-step
+			// migration directly inside stateDir rather than failing a healthy workspace.
+			if data, err := embeddedFreshTemplate(set); err == nil {
+				if err := installFreshTemplate(ctx, path, stateDir, set, data, hooks); err != nil {
+					return 0, 0, err
+				}
+				return 0, set.Latest(), nil
+			}
+		}
+	}
 	db, err := openDB(path)
 	if err != nil {
 		return v, v, err
@@ -788,9 +1020,14 @@ func finishScrub(ctx context.Context, conn *sql.Conn, stateDir string, kind mark
 // StepHook runs inside the transaction of the migration that reaches Version, after its body and
 // before user_version is set, so whatever it writes commits with that version or not at all. An error
 // rolls the step back. It runs only when that migration runs.
+//
+// When AllowOnFreshTemplate is true, the hook declares that its writes target schema objects
+// present in the latest embedded schema and may run atomically against the pre-migrated fresh
+// database template before it is renamed into place.
 type StepHook struct {
-	Version int
-	Run     func(ctx context.Context, conn *sql.Conn) error
+	Version              int
+	AllowOnFreshTemplate bool
+	Run                  func(ctx context.Context, conn *sql.Conn) error
 }
 
 // runStep executes one migration body, the hooks of its version, and sets user_version in a single

@@ -96,6 +96,12 @@ expect_exit 2 "$runner" --runtime-run=Test ./other
 expect_exit 2 "$runner" --direct --jobs=2 ./other
 expect_exit 2 "$runner" --runtime-run=Test/subcase ./other
 expect_exit 2 "$runner" --jobs=0 ./other
+expect_exit 2 "$runner" --shard= ./other
+expect_exit 2 "$runner" --shard=0/2 ./other
+expect_exit 2 "$runner" --shard=1/0 ./other
+expect_exit 2 "$runner" --shard=3/2 ./other
+expect_exit 2 "$runner" --shard=a/b ./other
+expect_exit 2 "$runner" --shard=1/2 --shard=2/2 ./other
 no_tests() { expect '' --affected; grep -q '0 affected Core packages' "$tmp/out"; }
 no_tests
 echo docs > README.md
@@ -301,6 +307,137 @@ for pkg in other runtime; do
     any(.[]; .Package!=$bad and .Action=="pass")' "$events" >/dev/null
 done
 rm other/fail_test.go runtime/fail_test.go
+
+# Heavy non-runtime packages (e.g. cmd/lcx) are sharded in Wave 2 on fresh
+# multi-worker runs, stay cacheable in Wave 1 under --cached, and enforce exact
+# shard completeness when a batch exits early.
+: > "$WAVE_LOG"
+PATH="$tmp/bin:$PATH" "$runner" --no-lock --jobs=2 --json="$events" ./other ./cmd/lcx > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+awk 'NR==1 && /^end test -json .* -p 2 / { ordinary=1 }
+     NR==2 && /^start test -c -p 2 / { sharded=1 }
+     END { exit !(NR==2 && ordinary && sharded) }' "$WAVE_LOG" || { cat "$WAVE_LOG"; exit 1; }
+jq -es --arg mod "$module" '
+  [ .[] | select(.Action == "pass" and .Test != null) | [(.Package | ltrimstr($mod + "/")), .Test] ] | sort == [
+    ["cmd/lcx", "TestFixture"],
+    ["cmd/lcx", "TestOK"],
+    ["other", "TestHold"],
+    ["other", "TestOK"]
+  ]' "$events" >/dev/null || { cat "$events" >&2; exit 1; }
+: > "$WAVE_LOG"
+PATH="$tmp/bin:$PATH" "$runner" --no-lock --cached --jobs=2 ./other ./cmd/lcx > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+awk 'NR==1 && /^end test -json .* -p 2 / { ordinary=1 }
+     END { exit !(NR==1 && ordinary) }' "$WAVE_LOG" || { cat "$WAVE_LOG"; exit 1; }
+cat > cmd/lcx/shard_crash_test.go <<'GO'
+package main
+import ("os"; "path/filepath"; "testing")
+func TestShardA(t *testing.T) {
+    if got := os.TempDir(); got != filepath.Clean(got) {
+        t.Fatalf("unclean TMPDIR leaked into shard: %q", got)
+    }
+    if os.Getenv("CRASH_SHARD") == "1" { os.Exit(1) }
+}
+func TestShardB(t *testing.T) {}
+func TestShardC(t *testing.T) {}
+GO
+mkdir -p "$tmp/trailing"
+TMPDIR="$tmp/trailing/" "$runner" --jobs=2 ./cmd/lcx > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+CRASH_SHARD=1 expect_exit 1 "$runner" --jobs=2 ./cmd/lcx
+grep -q "cmd/lcx tests without exactly one result:" "$tmp/out" || { cat "$tmp/out"; exit 1; }
+grep -q "TestShardC" "$tmp/out" || { cat "$tmp/out"; exit 1; }
+rm cmd/lcx/shard_crash_test.go
+
+# --shard=I/N forms an exact disjoint union across 1..N (zero omissions, zero
+# duplicates), includes brand-new unlisted packages, compiles non-runtime packages
+# on at most one shard, and composes cleanly with --no-runtime, --race, and --run.
+mkdir -p internal/brandnew
+printf 'package brandnew\nimport "testing"\nfunc TestBrandNew(t *testing.T) {}\n' > internal/brandnew/main_test.go
+cat >> runtime/main_test.go <<'GO'
+func TestRuntimeShardTwo(t *testing.T) {}
+func TestRuntimeShardThree(t *testing.T) {}
+GO
+git add internal/brandnew runtime/main_test.go && git commit -qm shard-fixture
+
+collect_tests() {
+  jq -rs --arg mod "$module" '
+    [ .[] | select(.Test != null and (.Test | contains("/") | not) and (.Action == "pass" or .Action == "skip")) |
+      [(.Package | ltrimstr($mod + "/")), .Test] ] | sort' "$@"
+}
+assert_disjoint_union() {
+  local want_file=$1; shift
+  jq -s --slurpfile want "$want_file" '
+    [ .[] | .[] ] as $all
+    | ($all | length) == ($all | unique | length)
+      and ($all | sort) == $want[0]' "$@" >/dev/null || {
+    echo "shard union mismatch against $want_file" >&2
+    exit 1
+  }
+}
+
+"$runner" --jobs=2 --json="$tmp/full.jsonl" ./... > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+collect_tests "$tmp/full.jsonl" > "$tmp/full.tests"
+"$runner" --jobs=2 --shard=1/1 --json="$tmp/s11.jsonl" ./... > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+collect_tests "$tmp/s11.jsonl" > "$tmp/s11.tests"
+cmp -s "$tmp/full.tests" "$tmp/s11.tests" || { echo "--shard=1/1 diverged from full run" >&2; exit 1; }
+
+: > "$WAVE_LOG"
+shard_files=()
+for s in 1 2 3 4; do
+  PATH="$tmp/bin:$PATH" "$runner" --no-lock --jobs=2 --shard="$s/4" --json="$tmp/s${s}_4.jsonl" ./... > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+  collect_tests "$tmp/s${s}_4.jsonl" > "$tmp/s${s}_4.tests"
+  shard_files+=("$tmp/s${s}_4.tests")
+done
+assert_disjoint_union "$tmp/full.tests" "${shard_files[@]}"
+grep -Fq '"internal/brandnew"' "$tmp/full.tests" || { echo "brandnew missing from full run" >&2; exit 1; }
+# Non-runtime heavy package cmd/lcx must be compiled by exactly one shard across 1/4..4/4.
+[[ $(grep -c "start test -c .* $module/cmd/lcx" "$WAVE_LOG") -eq 1 ]] || { cat "$WAVE_LOG"; exit 1; }
+
+# --no-runtime + --shard=1/2..2/2
+"$runner" --jobs=2 --no-runtime --json="$tmp/nort.jsonl" ./... > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+collect_tests "$tmp/nort.jsonl" > "$tmp/nort.tests"
+shard_files=()
+for s in 1 2; do
+  "$runner" --jobs=2 --no-runtime --shard="$s/2" --json="$tmp/nort_${s}.jsonl" ./... > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+  collect_tests "$tmp/nort_${s}.jsonl" > "$tmp/nort_${s}.tests"
+  shard_files+=("$tmp/nort_${s}.tests")
+done
+assert_disjoint_union "$tmp/nort.tests" "${shard_files[@]}"
+
+# --race + --shard=1/2..2/2
+shard_files=()
+for s in 1 2; do
+  "$runner" --jobs=2 --race --shard="$s/2" --json="$tmp/race_${s}.jsonl" ./other ./runtime > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+  collect_tests "$tmp/race_${s}.jsonl" > "$tmp/race_${s}.tests"
+  shard_files+=("$tmp/race_${s}.tests")
+done
+"$runner" --jobs=2 --json="$tmp/or.jsonl" ./other ./runtime > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+collect_tests "$tmp/or.jsonl" > "$tmp/or.tests"
+assert_disjoint_union "$tmp/or.tests" "${shard_files[@]}"
+
+# Shards > packages (./other across 4 shards) and shards > matched runtime tests (1 test across 4 shards)
+"$runner" --jobs=2 --json="$tmp/other_full.jsonl" ./other > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+collect_tests "$tmp/other_full.jsonl" > "$tmp/other_full.tests"
+shard_files=()
+for s in 1 2 3 4; do
+  "$runner" --jobs=2 --shard="$s/4" --json="$tmp/other_${s}.jsonl" ./other > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+  collect_tests "$tmp/other_${s}.jsonl" > "$tmp/other_${s}.tests"
+  shard_files+=("$tmp/other_${s}.tests")
+done
+assert_disjoint_union "$tmp/other_full.tests" "${shard_files[@]}"
+
+shard_files=()
+for s in 1 2 3 4; do
+  "$runner" --jobs=2 --shard="$s/4" --run='^TestTargetedRuntimeOnly$' --json="$tmp/rt1_${s}.jsonl" ./runtime > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+  collect_tests "$tmp/rt1_${s}.jsonl" > "$tmp/rt1_${s}.tests"
+  shard_files+=("$tmp/rt1_${s}.tests")
+done
+printf '[["runtime","TestTargetedRuntimeOnly"]]\n' > "$tmp/rt1_want.tests"
+assert_disjoint_union "$tmp/rt1_want.tests" "${shard_files[@]}"
+expect_exit 1 "$runner" --jobs=2 --shard=2/4 --run='^TestAbsent$' ./runtime
+grep -q 'matched no runtime tests' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
+
+git rm -rfq internal/brandnew
+git checkout -q HEAD~1 -- runtime/main_test.go
+git commit -qm cleanup-shard-fixture
 
 # Put the Desktop runner and its helpers in the disposable checkout: it resolves
 # the root relative to itself and must never inspect the caller's dirty tree.

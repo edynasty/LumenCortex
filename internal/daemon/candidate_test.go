@@ -321,7 +321,27 @@ func testIssuedPublicationRecovery(t *testing.T, f *dispatchFixture, j dispatch.
 }
 
 func TestDispatchCandidateNative(t *testing.T) {
-	for _, mode := range []string{"batch", "final_sha256", "report_keys", "checks", "baseline_red", "partial_acceptance", "revoke", "already_green", "guard_only", "progress", "unknown_baseline", "delivery", "delivery_rebase", "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn", "delivery_partial", "delivery_envelope", "delivery_drift"} {
+	runDispatchCandidateNativeModes(t, "batch", "final_sha256", "report_keys", "revoke", "guard_only")
+}
+
+func TestDispatchCandidateNativeChecks(t *testing.T) {
+	runDispatchCandidateNativeModes(t, "checks", "baseline_red", "partial_acceptance", "already_green", "progress", "unknown_baseline")
+}
+
+func TestDispatchCandidateNativeDelivery(t *testing.T) {
+	runDispatchCandidateNativeModes(t, "delivery", "delivery_rebase", "delivery_partial")
+}
+
+func TestDispatchCandidateNativeDeliveryRecovery(t *testing.T) {
+	runDispatchCandidateNativeModes(t, "delivery_revoked", "delivery_unknown", "delivery_boundary", "delivery_spawn")
+}
+
+func TestDispatchCandidateNativeDeliveryDelegation(t *testing.T) {
+	runDispatchCandidateNativeModes(t, "delivery_envelope", "delivery_drift")
+}
+
+func runDispatchCandidateNativeModes(t *testing.T, modes ...string) {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			delivery := strings.HasPrefix(mode, "delivery")

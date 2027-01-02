@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/openai"
 )
@@ -94,6 +95,25 @@ func TestInteractiveRawReasoningStaysLiveOnly(t *testing.T) {
 func TestLeakedReasoningIsNeverStored(t *testing.T) {
 	const hidden, public = "HIDDENZEPHYR", "PUBLICZEPHYR"
 	const o1, c1, o2, c2 = "<thinking>", "</thinking>", "<think>", "</think>"
+	// All subtests run read-only list_dir against distinct session IDs and fresh
+	// httptest servers, so sharing one Engine amortizes 120 identical openings
+	// without relaxing any per-session persistence check.
+	var currentClient protocol.Provider
+	engine, err := Open(Options{
+		Workspace: t.TempDir(),
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) {
+			return currentClient, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { engine.Close() })
+	db, err := sql.Open("sqlite3", "file:"+engine.store.Path()+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	for name, tc := range map[string]struct {
 		content string
 		public  bool
@@ -121,21 +141,16 @@ func TestLeakedReasoningIsNeverStored(t *testing.T) {
 						var later bytes.Buffer
 						srv := leakServer(t, tc.content, reasoning, stream, 5, &later)
 						defer srv.Close()
-						engine := openTestEngine(t)
 						h := newTestSession(t, engine, "list the files")
 						client, err := openai.New(openai.Config{Endpoint: srv.URL, Model: "m", ReasoningEcho: echo, DisableStreaming: !stream})
 						if err != nil {
 							t.Fatal(err)
 						}
-						res, err := engine.runAgentWith(context.Background(), h.ID, client, AgentOptions{Policy: "read-only", MaxSteps: 3})
+						currentClient = client
+						res, err := engine.RunAgent(context.Background(), h.ID, AgentOptions{Policy: "read-only", MaxSteps: 3})
 						if err != nil || res.Status != "completed" {
 							t.Fatalf("status=%s err=%v", res.Status, err)
 						}
-						db, err := sql.Open("sqlite3", "file:"+engine.store.Path()+"?_busy_timeout=5000")
-						if err != nil {
-							t.Fatal(err)
-						}
-						defer db.Close()
 						for _, table := range []string{"session_messages", "agent_steps"} {
 							var stored string
 							if err := db.QueryRow(`SELECT group_concat(json, char(10)) FROM `+table+` WHERE session_id = ?`, h.ID).Scan(&stored); err != nil {

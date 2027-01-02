@@ -72,7 +72,8 @@ func OpenBound(ctx context.Context, stateDir string, want Binding) (*Store, erro
 	// database without one is refused, so the two must commit together. An open that stops after it
 	// (crash, cancellation) leaves a bound database, not one every later open refuses.
 	store, err := openStore(ctx, stateDir, migrate.StepHook{
-		Version: bindingRequiredFromVersion,
+		Version:              bindingRequiredFromVersion,
+		AllowOnFreshTemplate: true,
 		Run: func(ctx context.Context, conn *sql.Conn) error {
 			return insertBinding(ctx, conn, want)
 		},

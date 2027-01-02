@@ -9,24 +9,52 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// buildFakeLSP compiles the hermetic test language server once per test run.
+var (
+	fakeLSPBuildOnce sync.Once
+	fakeLSPBuildDir  string
+	fakeLSPBuildPath string
+	fakeLSPBuildErr  error
+)
+
+// CleanupTestArtifacts removes shared test binaries built during package host tests.
+func CleanupTestArtifacts() {
+	if fakeLSPBuildDir != "" {
+		_ = os.RemoveAll(fakeLSPBuildDir)
+	}
+}
+
+// buildFakeLSP compiles the hermetic test language server once per test binary.
 func buildFakeLSP(t *testing.T) string {
 	t.Helper()
-	_, file, _, _ := runtime.Caller(0)
-	pkgDir := filepath.Join(filepath.Dir(file), "..", "internal", "lsp")
-	out := filepath.Join(t.TempDir(), "fake-lsp")
-	build := exec.Command("go", "build", "-o", out, "./testdata/fakeserver")
-	build.Dir = pkgDir
-	if raw, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("cannot build fake lsp server: %v: %s", err, raw)
+	fakeLSPBuildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "lcx-host-fake-lsp-")
+		if err != nil {
+			fakeLSPBuildErr = err
+			return
+		}
+		fakeLSPBuildDir = dir
+		_, file, _, _ := runtime.Caller(0)
+		pkgDir := filepath.Join(filepath.Dir(file), "..", "internal", "lsp")
+		out := filepath.Join(dir, "fake-lsp")
+		build := exec.Command("go", "build", "-o", out, "./testdata/fakeserver")
+		build.Dir = pkgDir
+		if raw, err := build.CombinedOutput(); err != nil {
+			fakeLSPBuildErr = &os.PathError{Op: "build fake lsp server", Path: string(raw), Err: err}
+			return
+		}
+		fakeLSPBuildPath = out
+	})
+	if fakeLSPBuildErr != nil {
+		t.Fatalf("cannot build fake lsp server: %v", fakeLSPBuildErr)
 	}
-	return out
+	return fakeLSPBuildPath
 }
 
 // newP4LSPFixture is a trusted fixture whose global config registers the fake server as the

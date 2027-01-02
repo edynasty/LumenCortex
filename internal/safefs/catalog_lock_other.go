@@ -20,6 +20,7 @@ func (*Root) ReadCatalogManifestForInspection() ([]byte, error) { return nil, er
 type CatalogLease struct{}
 
 func (*Root) TryCatalogLease(string, bool, bool) (*CatalogLease, error) { return nil, errUnsupported }
+func (*Root) BootstrapCatalogBank(string, int) error                    { return errUnsupported }
 func (*CatalogLease) Revalidate() error                                 { return errUnsupported }
 func (*CatalogLease) Close() error                                      { return nil }
 func (*CatalogLease) StageBytes([]byte, int) error                      { return errUnsupported }
