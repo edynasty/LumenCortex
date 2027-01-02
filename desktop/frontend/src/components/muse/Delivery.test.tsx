@@ -334,6 +334,45 @@ it("withholds later commands from a 1.21 reader while retaining order replay", a
   expect(call.mock.calls.some(([q]) => q.operation === "DispatchMerges")).toBe(false);
 });
 
+it("rereads the same manually inspected receipt ID after completion", async () => {
+  let completed = false;
+  const { call, apply, confirm } = mount({
+    handle: (q) =>
+      q.operation === "DispatchMerges"
+        ? { data: { items: [] } }
+        : q.operation === "DispatchGet" && !completed
+          ? {
+              data: {
+                ...identity,
+                bindingId: "backend",
+                dispatchId: "dispatch-review",
+                orderId: "order-review",
+                state: "running",
+              },
+            }
+          : undefined,
+  });
+  const jobReads = () => call.mock.calls.filter(([q]) => q.operation === "DispatchGet");
+  await click(d.title);
+  await click(/release-check/);
+  await screen.findByLabelText(t.dispatchRef);
+  fill(t.dispatchRef, "dispatch-review");
+  await click(d.prove);
+  await screen.findByText("refs/heads/main");
+  expect(screen.getByText(d.unsealed)).toBeTruthy();
+  expect(screen.queryByText(d.files)).toBeNull();
+  expect(jobReads()).toHaveLength(1);
+
+  completed = true;
+  await click(d.prove);
+  await screen.findByText(d.files);
+  expect(screen.getByText("b".repeat(40))).toBeTruthy();
+  expect(jobReads()).toHaveLength(2);
+  expect(call.mock.calls.every(([q]) => !q.commandId)).toBe(true);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(apply).not.toHaveBeenCalled();
+});
+
 it("labels terminal publication states superseded_base and conflict without offering publication actions", async () => {
   expect(deliveryState("superseded_base")).toBe("引用已前移");
   expect(deliveryState("conflict")).toBe("合流冲突");

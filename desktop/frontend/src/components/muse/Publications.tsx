@@ -239,7 +239,9 @@ export function Publications({ goal, stale }: { goal: GoalViewV2; stale: boolean
         className="muse-actions"
         onSubmit={(e) => {
           e.preventDefault();
-          select(text(new FormData(e.currentTarget), "dispatch"));
+          const next = text(new FormData(e.currentTarget), "dispatch");
+          if (next === id) m.reload();
+          else select(next);
         }}
       >
         <input name="dispatch" required aria-label={t.dispatchRef} placeholder={t.dispatchRef} />
