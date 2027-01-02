@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Cognitive Coding Agent Harness</strong></p>
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) · **Docs Portal**: [edynasty.github.io/LumenCortex](https://edynasty.github.io/LumenCortex/) ([中文文档站](https://edynasty.github.io/LumenCortex/zh/))
 
 LumenCortex is a cognitive coding-agent system for long-running software tasks. It combines evidence-oriented memory, bounded attention, controlled agent execution, repository editing, debugging, evaluation, and workflow verification.
 
@@ -170,7 +170,7 @@ Node.js (22+) is used for the Desktop frontend and Mermaid diagram rendering, no
 
 ## Documentation
 
-Start with the [Documentation Index](docs/README.md) ([中文](docs/README.zh-CN.md)) — organized into six engineering layers:
+Browse the interactive bilingual **Documentation Portal** at **[edynasty.github.io/LumenCortex](https://edynasty.github.io/LumenCortex/)** ([简体中文版](https://edynasty.github.io/LumenCortex/zh/)), or start locally with the [Documentation Index](docs/README.md) ([中文](docs/README.zh-CN.md)) — organized into six engineering layers:
 
 | Layer | Directory | Key Entrypoints |
 |---|---|---|

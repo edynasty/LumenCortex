@@ -6,7 +6,7 @@
 
 <p align="center"><strong>认知型编程 Agent Harness</strong></p>
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** · **在线文档门户**：[edynasty.github.io/LumenCortex/zh/](https://edynasty.github.io/LumenCortex/zh/)（[English Portal](https://edynasty.github.io/LumenCortex/)）
 
 LumenCortex 是面向长周期软件开发任务的认知型编程 Agent 系统，结合证据驱动的记忆、有界注意力、受控 Agent 执行、代码编辑、调试、评估和工作流验证。
 
@@ -154,7 +154,7 @@ Node.js（22+）用于 Desktop 前端构建和 Mermaid 图表渲染，运行 Cor
 
 ## 文档
 
-建议从[中文文档目录](docs/README.zh-CN.md)开始（[English](docs/README.md)）——按软件工程 6 层结构组织：
+推荐直接浏览交互式双语**在线文档门户**：**[edynasty.github.io/LumenCortex/zh/](https://edynasty.github.io/LumenCortex/zh/)**（[English Portal](https://edynasty.github.io/LumenCortex/)），或从本地[中文文档目录](docs/README.zh-CN.md)开始（[English](docs/README.md)）——按软件工程 6 层结构组织：
 
 | 层级 | 目录 | 核心入口 |
 |---|---|---|

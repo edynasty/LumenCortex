@@ -4,6 +4,12 @@ LumenCortex 是一个面向长时间软件开发任务的认知型 Coding Agent�
 
 它不是某个模型的简单包装，也不是对其他 Agent 产品的直接复制。
 
+<p align="center">
+  <img src="../assets/architecture/system-architecture.png" alt="LumenCortex 系统总体架构图" width="100%">
+</p>
+
+_架构全景与拓扑源码详见 [架构图目录](architecture-diagrams.zh-CN.md)。_
+
 ## 系统由什么组成？
 
 ### Agent Runtime

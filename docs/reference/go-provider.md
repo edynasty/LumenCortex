@@ -368,7 +368,7 @@ Set `LCX_EVENTS=true` to emit the bounded runtime event stream as JSON lines on 
 
 ## Configuration
 
-One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both configuration files. Package `config` (`github.com/edynasty/LumenCortex/config`) is the only reader and writer:
+One schema, [`lumencortex.schema.json`](../lumencortex.schema.json), describes both configuration files. Package `config` (`github.com/edynasty/LumenCortex/config`) is the only reader and writer:
 
 | File | Location |
 | --- | --- |

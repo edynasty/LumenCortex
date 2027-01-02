@@ -1,0 +1,218 @@
+/* LumenCortex Documentation Portal — Semantic Architecture Palette & Modern Web Guidance Tokens */
+
+:root {
+  color-scheme: light dark;
+
+  /* Brand & Architectural Plane Tokens (aligned with docs/operations/documentation-guide.md) */
+  --lc-brand-light: #0369a1;
+  --lc-brand-dark: #38bdf8;
+  --lc-brand-hover-light: #0284c7;
+  --lc-brand-hover-dark: #7dd3fc;
+
+  --lc-plane-entry: #1e3a5f;
+  --lc-plane-workflow-light: #4338ca;
+  --lc-plane-workflow-dark: #818cf8;
+  --lc-plane-cognitive-light: #0e7490;
+  --lc-plane-cognitive-dark: #22d3ee;
+  --lc-plane-execution-light: #047857;
+  --lc-plane-execution-dark: #34d399;
+  --lc-plane-host-light: #b45309;
+  --lc-plane-host-dark: #fbbf24;
+  --lc-plane-storage-light: #6d28d9;
+  --lc-plane-storage-dark: #c084fc;
+
+  --lc-surface-elevated: #f8fafc;
+  --lc-surface-card: #ffffff;
+  --lc-border-subtle: #e2e8f0;
+  --lc-border-strong: #cbd5e1;
+  --lc-text-primary: #0f172a;
+  --lc-text-secondary: #334155;
+  --lc-text-muted: #475569;
+
+  --lc-plane-workflow: var(--lc-plane-workflow-light);
+  --lc-plane-cognitive: var(--lc-plane-cognitive-light);
+  --lc-plane-execution: var(--lc-plane-execution-light);
+  --lc-plane-host: var(--lc-plane-host-light);
+  --lc-plane-storage: var(--lc-plane-storage-light);
+
+  /* VitePress Brand Overrides */
+  --vp-c-brand-1: #0369a1;
+  --vp-c-brand-2: #0284c7;
+  --vp-c-brand-3: #0ea5e9;
+  --vp-c-brand-soft: rgba(2, 132, 199, 0.12);
+
+  --vp-layout-max-width: 1480px;
+  accent-color: var(--vp-c-brand-1);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --lc-surface-elevated: #0f172a;
+  --lc-surface-card: #131c2e;
+  --lc-border-subtle: #1e293b;
+  --lc-border-strong: #334155;
+  --lc-text-primary: #f1f5f9;
+  --lc-text-secondary: #cbd5e1;
+  --lc-text-muted: #94a3b8;
+
+  --lc-plane-workflow: var(--lc-plane-workflow-dark);
+  --lc-plane-cognitive: var(--lc-plane-cognitive-dark);
+  --lc-plane-execution: var(--lc-plane-execution-dark);
+  --lc-plane-host: var(--lc-plane-host-dark);
+  --lc-plane-storage: var(--lc-plane-storage-dark);
+
+  --vp-c-brand-1: #38bdf8;
+  --vp-c-brand-2: #7dd3fc;
+  --vp-c-brand-3: #0ea5e9;
+  --vp-c-brand-soft: rgba(56, 189, 248, 0.15);
+
+  --vp-c-bg: #0b1120;
+  --vp-c-bg-alt: #0f172a;
+  --vp-c-bg-elv: #131c2e;
+  --vp-c-bg-soft: #131c2e;
+}
+
+html:not(.dark) {
+  color-scheme: light;
+}
+
+/* Accessible keyboard focus indicators (WCAG 2.4.7 / 1.4.11 >= 3:1 contrast) */
+:where(a:any-link, button, summary, [role="tab"]):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+/* Content readability & architecture image zoom affordance */
+.vp-doc img[src*="architecture/"] {
+  border-radius: 10px;
+  border: 1px solid var(--lc-border-subtle);
+  background: #ffffff;
+  padding: 6px;
+  cursor: zoom-in;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.vp-doc img[src*="architecture/"]:hover {
+  border-color: var(--vp-c-brand-1);
+  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.14);
+}
+
+/* MathJax horizontal overflow guard on mobile viewports */
+.vp-doc mjx-container[display="true"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+  max-width: 100%;
+}
+
+/* Responsive tables */
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+}
+
+/* Single-language shared spec notice banner */
+.lc-shared-spec-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+  padding: 0.65rem 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--lc-border-subtle);
+  background: var(--vp-c-brand-soft);
+  font-size: 0.875rem;
+  color: var(--lc-text-secondary);
+}
+
+.lc-shared-spec-banner a {
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+  text-decoration: none;
+  min-block-size: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lc-shared-spec-banner a:hover {
+  text-decoration: underline;
+}
+
+/* Native <dialog> Full-Resolution Architecture Lightbox */
+dialog.lc-lightbox {
+  max-width: min(96vw, 1680px);
+  max-height: 94vh;
+  width: fit-content;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--lc-border-strong);
+  border-radius: 12px;
+  background: var(--lc-surface-card);
+  color: var(--lc-text-primary);
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.45);
+}
+
+dialog.lc-lightbox::backdrop {
+  background: rgba(8, 13, 26, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.lc-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--lc-border-subtle);
+  background: var(--lc-surface-elevated);
+}
+
+.lc-lightbox-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--lc-text-primary);
+  margin: 0;
+}
+
+.lc-lightbox-close {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--lc-border-strong);
+  background: var(--lc-surface-card);
+  color: var(--lc-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lc-lightbox-close:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.lc-lightbox-body {
+  overflow: auto;
+  max-height: calc(94vh - 54px);
+  padding: 1rem;
+  background: #ffffff;
+}
+
+.lc-lightbox-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

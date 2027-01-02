@@ -409,7 +409,7 @@ Restoring from a backup: the workspace databases and `global_receipts.db` are se
 ## Persistence data flow
 
 <p align="center">
-  <img src="assets/architecture/persistence-data-flow.png" alt="LumenCortex persistence and data flow" width="100%">
+  <img src="../assets/architecture/persistence-data-flow.png" alt="LumenCortex persistence and data flow" width="100%">
 </p>
 
 _Maintainable topology source: [`diagrams/persistence-data-flow.mmd`](../diagrams/persistence-data-flow.mmd)._

@@ -1,6 +1,7 @@
 # Cognitive Control Plane（认知控制平面）
 
-<badge color="warning">历史设计文档，不代表当前 Go main 的实现状态</badge>
+> [!WARNING]
+> 历史设计文档，不代表当前 Go `main` 的实现状态。当前路由与推理强度规则见 [Go Provider 配置](../reference/go-provider.zh-CN.md) 与 [ADR-0004](../adr/0004-m23-model-runtime-decisions.zh-CN.md)。
 
 本文保留早期 Node.js 认知控制设计。Owner 已明确 Go 是唯一生产 Runtime；Node.js 只作为历史参考，不是第二套生产实现，也不是必须追平的目标。
 

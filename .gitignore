@@ -17,3 +17,5 @@ coverage/
 /.rwiki/
 /.history/
 __pycache__/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/

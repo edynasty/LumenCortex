@@ -16,15 +16,17 @@
 
 回答的问题：系统有哪些主要层次，它们如何协作？
 
-图片：`assets/architecture/system-architecture.png`
+<p align="center">
+  <img src="../assets/architecture/system-architecture.png" alt="LumenCortex 系统总体架构图" width="100%">
+</p>
 
-结构源文件：`diagrams/system-architecture.mmd`
+_可维护拓扑源文件：[`diagrams/system-architecture.mmd`](../diagrams/system-architecture.mmd)。_
 
 ## 认知控制平面
 
 回答的问题：判断信号、框架路由、模型链、Think 和 Graph Governor 在历史目标设计中如何配合？
 
-结构源文件：`diagrams/cognitive-control-plane.en.mmd`
+结构源文件：[`diagrams/cognitive-control-plane.en.mmd`](../diagrams/cognitive-control-plane.en.mmd)
 
 注意：该图反映历史 Node.js 设计基线，不代表当前 Go main 的完整实现。
 
@@ -32,9 +34,11 @@
 
 当前 Go 执行主路径：从 `Goal / Resume / Bot Turn / Dispatch Ticket` 加载 `Session`、`ContextEpoch`（`sessions.context_base_seq`）、来源围栏与 Workflow；检查人工审批门禁；经 `internal/agent/send.go` 做候选级上下文投影；经 `internal/agent/envelope.go` 与 `internal/session/requests.go` 在写事务内完成请求信封准入（引用、图片凭证、暂存尾行与围栏核验）；流式调用 Provider 并隔离展示思考至 `session_messages.reasoning_text`；最终通过 Workflow 与 Evaluator（Guard + Acceptance 检查）后才提交锚定答复或已验证交付引用。代码锚点见 [Go 运行时证据索引](../operations/go-runtime-evidence.md)。
 
-图片：`assets/architecture/agent-execution-flow.png`
+<p align="center">
+  <img src="../assets/architecture/agent-execution-flow.png" alt="LumenCortex Agent 执行流程图" width="100%">
+</p>
 
-结构源文件：`diagrams/agent-execution-flow.mmd`
+_可维护拓扑源文件：[`diagrams/agent-execution-flow.mmd`](../diagrams/agent-execution-flow.mmd)。_
 
 具体执行语义见 [Agent 执行流程](execution-flow.zh-CN.md)。
 
@@ -46,17 +50,21 @@
 - Cognition：系统保存了什么、当前应该关注什么。
 - Execution：Agent 实际做了什么。
 
-图片：`assets/architecture/workflow-cognitive-dual-plane.png`
+<p align="center">
+  <img src="../assets/architecture/workflow-cognitive-dual-plane.png" alt="Workflow 与 Cognitive Graph 双控制平面图" width="100%">
+</p>
 
-结构源文件：`diagrams/workflow-cognitive-dual-plane.mmd`
+_可维护拓扑源文件：[`diagrams/workflow-cognitive-dual-plane.mmd`](../diagrams/workflow-cognitive-dual-plane.mmd)。_
 
 ## 持久化和数据流
 
 回答的问题：进程重启后哪些数据还在，分别保存在哪里？
 
-图片：`assets/architecture/persistence-data-flow.png`
+<p align="center">
+  <img src="../assets/architecture/persistence-data-flow.png" alt="LumenCortex 持久化与数据流图" width="100%">
+</p>
 
-结构源文件：`diagrams/persistence-data-flow.mmd`
+_可维护拓扑源文件：[`diagrams/persistence-data-flow.mmd`](../diagrams/persistence-data-flow.mmd)。_
 
 覆盖 SQLite WAL Schema `0001`–`0056`（`sessions`、`session_messages`、`request_envelopes`、`source_fences`、`session_context_marks`、`artifacts`、`derived_origins`、`bot_*`/`goals`/`routines`/`sentinel_cards`/`notification_*`、`bot_work_orders`/`bot_dispatches`/`dispatch_tickets`/`bot_dispatch_merges`/`bot_roster_seats` 与 `cognition_*`），以及已实现的受管 Git Worktree 与 CAS 交付引用。
 
