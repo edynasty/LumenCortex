@@ -1,45 +1,37 @@
 # LumenCortex Desktop
 
-A lightweight desktop workspace for the LumenCortex bounded-memory coding-agent runtime.
+A lightweight native desktop workspace for the LumenCortex coding-agent runtime (`desktop/` Go submodule inside the `edynasty/LumenCortex` monorepo).
 
-The first implementation targets macOS with **Wails v2 + Go + React/TypeScript**. The Desktop embeds the public LumenCortex Go `runtime.Engine` in-process by default instead of starting a second agent daemon.
+Desktop targets macOS with **Wails v2 + Go + React/TypeScript** and enforces **DT-08**: all Wails bindings communicate exclusively with the externally managed `lcx` UDS daemon (`hostapi v1.25`), maintaining `0 coreCalls` in Desktop's Go backend.
 
-## Current milestone
+## Current scope
 
-Implemented in the first vertical slice:
-
-- open a local workspace with the native directory picker,
-- embed the LumenCortex Go runtime,
-- reuse the workspace's `.lumencortex/lumencortex.db`,
-- list and create durable Sessions,
-- receive bounded live runtime/tool events,
-- run a shell smoke command inside a Session,
-- show runtime memory budget/pressure information,
-- keep only the latest 200 transient UI events,
-- build the frontend with React + Vite,
-- test the backend adapter against the real embedded runtime.
-
-The full Go Agent Loop, Workflow, Cognitive Graph, LSP/MCP and Subagent parity is being migrated in the Core repository. Desktop deliberately does not reimplement those systems.
+- Open local workspaces with the native directory picker and manage Git worktrees;
+- Connect to the managed `lcx` daemon over UDS (auto-starting or verifying the bundled companion binary without forcing stops on busy daemons);
+- Store durable session and cognitive state externally under `$XDG_STATE_HOME/lumencortex/` (with read-only/legacy fallback for pre-ADR-0016 workspaces);
+- Run multi-turn sessions, streaming tool execution, Muse / Bot delegation and verified delivery controls (ADR-0030), Agents, Inspector file tree & integrated login terminal;
+- Edit global and workspace provider/model/MCP/tool configuration through Core's canonical schema and file-backed secret store;
+- Keep bounded transient UI buffers, paged histories, and native macOS menus/themes.
 
 ## Architecture
 
 ```text
 React / TypeScript
         │
-        │ Wails bindings
+        │ Wails bindings + bounded event stream
         ▼
-Desktop Go adapter
-        │
+Desktop Go adapter (internal/backend, 0 coreCalls)
+        │ managed UDS (hostapi v1.25)
         ▼
-LumenCortex runtime.Engine
+lcx daemon → runtime.RunSupervisor → runtime.Engine
         │
-        ├── SQLite Sessions
-        ├── bounded event stream
-        ├── bounded tool output
-        └── resource budget
+        ├── SQLite Sessions, Context Space & Cognitive Core
+        ├── bounded event stream & tool output
+        ├── worktrees, MCP/LSP, DAP, Eval & delegation gates
+        └── resource & prompt-cache budgets
 ```
 
-See [docs/architecture.md](docs/architecture.md).
+See [docs/architecture.md](docs/architecture.md) and [AGENTS.md](AGENTS.md).
 
 ## Development
 
@@ -106,7 +98,7 @@ LumenCortex Desktop supports a global provider catalog at `~/.config/lumencortex
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/edynasty/LumenCortex-Desktop/main/docs/lumencortex.schema.json",
+  "$schema": "https://raw.githubusercontent.com/edynasty/LumenCortex/main/docs/lumencortex.schema.json",
   "model": "deepseek/coder",
   "providers": {
     "deepseek": {

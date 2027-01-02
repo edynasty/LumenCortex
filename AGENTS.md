@@ -1,6 +1,6 @@
 # LumenCortex Repository & Workspace Rules
 
-This monorepo lives at `/Users/tangxingpeng/IdeaProjects/me/LumenCortex` and contains two Go modules: the repository root is **Core** (coding-agent harness and runtime), and `desktop/` is the **Wails desktop application** (see [desktop/AGENTS.md](desktop/AGENTS.md)).
+This monorepo contains two Go modules: the repository root is **Core** (coding-agent harness and runtime), and `desktop/` is the **Wails desktop application** (see [desktop/AGENTS.md](desktop/AGENTS.md)).
 
 ## Directory Topology
 
