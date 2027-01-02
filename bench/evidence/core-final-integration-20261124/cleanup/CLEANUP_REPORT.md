@@ -56,7 +56,7 @@ Every deleted target satisfied all 8 safety criteria: zero unique commits vs `M3
 ## 3. Retained Items & Exact Reasons
 
 ### Retained In-Scope Worktrees & Branches
-1. **`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core`** (`main`, checkout left untouched at `ef10ca7c8e8031e75fdf27f449924b8254f0e2bb`; live `origin/main` updated via PRs #12/#13/#14 to `83304dc163ee54bdd8bfa254339a7cfc0ade0dea`):
+1. **`<WORKSPACE_ROOT>`** (`main`, checkout left untouched at `ef10ca7c8e8031e75fdf27f449924b8254f0e2bb`; live `origin/main` updated via PRs #12/#13/#14 to `83304dc163ee54bdd8bfa254339a7cfc0ade0dea`):
    - Retained untouched; holds Owner-owned ` M AGENTS.md` with exact SHA256 `84bb06cd73eb37997966e2d2e3cb8e8b181b27f97ff367d209f327bee818d1a0`.
 2. **`wt/core-editing-pre01-pre02-opus-20261123`** (`fix/editing-pre01-pre02-opus-remediation-20261123`, local + remote `71cce56acb06b457dad2a4fec3a2c3db56537fd6` retained):
    - Retained because it contains 12 ignored local `.history/`, `.lumencortex/`, and `12.eval.log` files (`CLEANUP-PREFLIGHT.json`).
@@ -66,4 +66,4 @@ Every deleted target satisfied all 8 safety criteria: zero unique commits vs `M3
 ### Retained Out-of-Scope Branches, Worktrees, Tags & Workspace Artifacts
 - All unrelated branches and worktrees (`cog/*`, `rt/*`, `fix/rt-*`, `tb2-*`, `od11a-*`, `verifier-*`, `wp12-*`, `cognitive-core-*`, `unified-execution-runtime*`, `feature/*`, `hardening/*`, `docs/architecture-handbook`, `docs/generated-architecture-images`, `archive/merged/*`, `backup/*`) were left untouched.
 - Local tags `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.1.4` remain intact.
-- Workspace evidence directories (`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/*`) remain preserved untouched.
+- Workspace evidence directories (`<WORKSPACE_ROOT>/bench/evidence/*`) remain preserved untouched.

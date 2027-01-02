@@ -1,7 +1,7 @@
 # DR-0001: From Agent / Bot / Role Disambiguation to Trusted Principals, Bounded Work Orders, and Verifiable Merge Gates
 
 - **Date**: 2026-12-31
-- **Participants & Provenance**: Product & Systems Architect (`tangxingpeng`), Phase-I dialectical design session, and Phase-II cross-model adversarial codebase audit (Opus / Astra / Carbon); provenance class: `curated_session_and_codebase_audit`
+- **Participants & Provenance**: Product & Systems Architect (LumenCortex Owner), Phase-I dialectical design session, and Phase-II cross-model adversarial codebase audit (Opus / Astra / Carbon); provenance class: `curated_session_and_codebase_audit`
 - **Verified Codebase Baseline**: `main @ 47c5579918fc5ccce6287f53865acfaf187d2e54`
 - **Related Canonical Documents**: [ADR-0009](../adr/0009-agent-catalog-and-model-lists.md), [ADR-0019](../adr/0019-execution-runtime.md), [ADR-0027](../adr/0027-anchorfold-light-context-architecture.md), [ADR-0029](../adr/0029-managed-bots-and-continuous-goals.md), [ADR-0030](../adr/0030-verifiable-delegation-seats-and-merge-gates.md)
 - **Structured Fork Sidecar**: [`0001.forks.jsonl`](0001.forks.jsonl) (`DR-0001-F1` through `DR-0001-F8`)
@@ -139,7 +139,7 @@ Auditing the seemingly converged Turn-6 draft line-by-line against `main @ 47c55
 
 ## 4. Architectural Delta & Canonical Mapping
 
-Honoring the [Documentation guide](../documentation-guide.md) ("One canonical document per question"), this section records only the compressed object model, current implementation status, and proposed ADR amendments rather than duplicating a parallel runtime specification.
+Honoring the [Documentation guide](../operations/documentation-guide.md) ("One canonical document per question"), this section records only the compressed object model, current implementation status, and proposed ADR amendments rather than duplicating a parallel runtime specification.
 
 ### 4.1 Compressed "2 Config + 3 Runtime Objects" Model
 

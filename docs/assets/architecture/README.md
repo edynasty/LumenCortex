@@ -22,4 +22,4 @@ When architecture semantics change:
 5. update canonical documentation and validation/readiness claims where applicable,
 6. commit source and presentation asset together.
 
-Do not infer implementation status from visual polish. `docs/standalone-readiness.md` and `docs/validation.md` remain authoritative for capability claims.
+Do not infer implementation status from visual polish. `docs/operations/standalone-readiness.md` and `docs/operations/validation.md` remain authoritative for capability claims.

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-WS = Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex")
+WS = Path("<WORKSPACE_ROOT>")
 REPO = WS / "wt/core-adr-0024-r4-20261120"
 REPORT = REPO / "docs/reports/adr-0024-context-space-implementation-2026-11-18.md"
 DOCS = [

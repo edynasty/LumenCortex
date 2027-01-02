@@ -21,4 +21,4 @@
 
 ## 当前判断
 
-该报告是实现过程记录。当前可用接口和限制以 [DAP 程序调试文档](../dap-debugger.zh-CN.md) 为准。
+该报告是实现过程记录。当前可用接口和限制以 [DAP 程序调试文档](../reference/dap-debugger.zh-CN.md) 为准。

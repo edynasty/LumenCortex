@@ -2,7 +2,7 @@
 
 **Reviewer:** Gemini 4 Neon High (`effort: high`)  
 **Subject Test:** `runtime.TestCR19ScopeClosure_NeonAdversarialProbesRefusedPreEffect`  
-**Source Location:** [`runtime/dt04_cr19_safety_scope_closure_test.go:415-512`](file:///Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210/runtime/dt04_cr19_safety_scope_closure_test.go#L415-L512) (test index `352` of `969` in static `go test ./runtime -list ^Test`)
+**Source Location:** [`runtime/dt04_cr19_safety_scope_closure_test.go:415-512`](file://<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210/runtime/dt04_cr19_safety_scope_closure_test.go#L415-L512) (test index `352` of `969` in static `go test ./runtime -list ^Test`)
 
 ---
 

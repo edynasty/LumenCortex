@@ -17,7 +17,7 @@
   "test_runs": {
     "adjacent_lifecycle_normal": {
       "tag": "adjacent_lifecycle_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -100,7 +100,7 @@
     },
     "adjacent_lifecycle_race": {
       "tag": "adjacent_lifecycle_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -184,7 +184,7 @@
     },
     "adjacent_store_normal": {
       "tag": "adjacent_store_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -242,7 +242,7 @@
     },
     "adjacent_store_race": {
       "tag": "adjacent_store_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -301,7 +301,7 @@
     },
     "baseline_witness_anchor": {
       "returncode": 0,
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-final-test-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -309,7 +309,7 @@
         "-count=1",
         "-timeout=2m",
         "-overlay",
-        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/baseline_overlay.json",
+        "<WORKSPACE_ROOT>/wt/.core-runtime-reliability-astra-20261210-raw/baseline_overlay.json",
         "-run",
         "^TestNeonRuntimeCausalityWitness_AfterResume199$",
         "./runtime"
@@ -333,7 +333,7 @@
     },
     "candidate_first": {
       "tag": "candidate_first",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -377,7 +377,7 @@
     },
     "d5_preservation_normal": {
       "tag": "d5_preservation_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -450,7 +450,7 @@
     },
     "d5_preservation_race": {
       "tag": "d5_preservation_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -524,7 +524,7 @@
     },
     "daemon_cancel_normal": {
       "tag": "daemon_cancel_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -562,7 +562,7 @@
     },
     "daemon_cancel_race": {
       "tag": "daemon_cancel_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -601,7 +601,7 @@
     },
     "helper_normal": {
       "tag": "helper_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -649,7 +649,7 @@
     },
     "helper_race": {
       "tag": "helper_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -698,7 +698,7 @@
     },
     "historical_witness_valid": {
       "returncode": 0,
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-final-test-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -706,7 +706,7 @@
         "-count=1",
         "-timeout=2m",
         "-overlay",
-        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/immutable_witness.overlay.json",
+        "<WORKSPACE_ROOT>/wt/.core-runtime-reliability-astra-20261210-raw/immutable_witness.overlay.json",
         "-run",
         "^TestNeonRuntimeCausalityWitness_AfterResume199$",
         "./runtime"
@@ -738,7 +738,7 @@
     },
     "immutable_lifecycle_normal": {
       "tag": "immutable_lifecycle_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -796,7 +796,7 @@
     },
     "immutable_lifecycle_race": {
       "tag": "immutable_lifecycle_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -855,7 +855,7 @@
     },
     "normal_t3b_teardown": {
       "tag": "normal_t3b_teardown",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -913,7 +913,7 @@
     },
     "opus_o07_normal": {
       "tag": "opus_o07_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -951,7 +951,7 @@
     },
     "opus_o07_race": {
       "tag": "opus_o07_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -990,7 +990,7 @@
     },
     "permanent_red": {
       "tag": "permanent_red",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-final-test-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -998,7 +998,7 @@
         "-count=1",
         "-timeout=2m",
         "-overlay",
-        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+        "<WORKSPACE_ROOT>/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
         "-run",
         "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure)$",
         "./runtime"
@@ -1035,7 +1035,7 @@
     },
     "r1_candidate_normal": {
       "tag": "r1_candidate_normal",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1093,7 +1093,7 @@
     },
     "r1_candidate_race": {
       "tag": "r1_candidate_race",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1152,7 +1152,7 @@
     },
     "r1_final_baseline_red": {
       "tag": "r1_final_baseline_red",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-final-test-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1160,7 +1160,7 @@
         "-count=1",
         "-timeout=2m",
         "-overlay",
-        "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+        "<WORKSPACE_ROOT>/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
         "-run",
         "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
         "./runtime"
@@ -1212,7 +1212,7 @@
     },
     "race_cognitive_teardown": {
       "tag": "race_cognitive_teardown",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1269,7 +1269,7 @@
     },
     "timeout_normal_selected": {
       "tag": "timeout_normal_selected",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1322,7 +1322,7 @@
     },
     "timeout_race_selected": {
       "tag": "timeout_race_selected",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1361,7 +1361,7 @@
     },
     "unmodified_retention_race_ten": {
       "tag": "unmodified_retention_race_ten",
-      "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+      "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
       "argv": [
         "go",
         "test",
@@ -1450,31 +1450,31 @@
   "budget_note": "Go -timeout flags are captured per command; no wrapper termination counted as a gate. See historical package failures separately.",
   "historical_raw": {
     "224.jsonl": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.jsonl",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.jsonl",
       "sha256": "9578d47c6065402224a4962b4e513e66d047c6bef52821f2f49014bedf0a7e77"
     },
     "234.jsonl": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.jsonl",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.jsonl",
       "sha256": "e43c04fccbc87aa0fa19da080389c087d658edbfa3fe08238f88bb705ea7ffb3"
     },
     "282-runtime-retention-baseline.jsonl": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-baseline.jsonl",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-baseline.jsonl",
       "sha256": "0afd296c8222422a3bc0d6fb22ef6319ab4ca33f7b98a9ce0782e1a53d3d7387"
     },
     "282-runtime-retention-loose-successor.jsonl": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-loose-successor.jsonl",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention-loose-successor.jsonl",
       "sha256": "1128838c0b84685db2f7f1ef153c7300f76bedee3cc997eb513d77bd0dfa18e1"
     },
     "224.receipt.json": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.receipt.json",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/224.receipt.json",
       "sha256": "c56fd431b880705440800ec4923eb2e95f901b0ce209cd38988d03436e568db6"
     },
     "234.receipt.json": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.receipt.json",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/234.receipt.json",
       "sha256": "b8b542ffad47f17b969bdc73910be7394f175b4b0bf20fcc0bfdf7c18c8b2180"
     },
     "282-runtime-retention.receipt.json": {
-      "path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention.receipt.json",
+      "path": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs/282-runtime-retention.receipt.json",
       "sha256": "26bded513d7ebd6a6d5486175f555082b818e7437872e3879f33b7b37143b89f"
     }
   },

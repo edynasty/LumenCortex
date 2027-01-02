@@ -4,9 +4,9 @@
 
 Version aliases used in citations:
 
-- `COREv014/` = `/Users/tangxingpeng/go/pkg/mod/github.com/edynasty/!lumen!cortex@v0.1.4/` (the module Desktop pins: `wt/desktop-2.0-workbench/go.mod:5`; checksum `go.sum:9`).
-- `COREmain/` = `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core/` (working tree; no git CLI was available in this run, so "main" = the checked-out files, not a specific commit. `docs/desktop-2.0/DESIGN_DECISIONS.md:167` names `b21049c` as the intended pin).
-- `DESK/` = `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/`.
+- `COREv014/` = `<USER_HOME>/go/pkg/mod/github.com/edynasty/!lumen!cortex@v0.1.4/` (the module Desktop pins: `wt/desktop-2.0-workbench/go.mod:5`; checksum `go.sum:9`).
+- `COREmain/` = `<WORKSPACE_ROOT>/` (working tree; no git CLI was available in this run, so "main" = the checked-out files, not a specific commit. `docs/desktop-2.0/DESIGN_DECISIONS.md:167` names `b21049c` as the intended pin).
+- `DESK/` = `<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/`.
 
 Rule applied throughout: a capability is "present" only if a public Go symbol/field/event exists in the pinned Core **and** (where the row says so) the Desktop adapter forwards it. Anything else is marked NOT IN CORE or UNKNOWN, never assumed.
 

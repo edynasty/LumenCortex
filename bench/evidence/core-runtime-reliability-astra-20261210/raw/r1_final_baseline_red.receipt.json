@@ -1,6 +1,6 @@
 {
   "tag": "r1_final_baseline_red",
-  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-final-test-astra-20261210",
+  "cwd": "<WORKSPACE_ROOT>/wt/core-d5-f4-r2-final-test-astra-20261210",
   "argv": [
     "go",
     "test",
@@ -8,7 +8,7 @@
     "-count=1",
     "-timeout=2m",
     "-overlay",
-    "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
+    "<WORKSPACE_ROOT>/wt/.core-runtime-reliability-astra-20261210-raw/permanent_red.overlay.json",
     "-run",
     "^TestChildStopCheckpoint(OwnershipBoundary|PersistenceFailure|AfterRelease)$",
     "./runtime"

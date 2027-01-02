@@ -105,6 +105,6 @@ None. No schema change, no new persisted state: trust is configuration, and the 
 
 ## Documentation impact
 
-- `docs/security-and-trust.md` gains a "Workspace trust" section: the rule, the gated inputs, the self-elevation limits and SECURITY-002.
+- `docs/reference/security-and-trust.md` gains a "Workspace trust" section: the rule, the gated inputs, the self-elevation limits and SECURITY-002.
 - `docs/adr/0009-agent-catalog-and-model-lists.md` gains an amendment note (the effective prompt is Core-assembled and exposed; the Ask role's text states what a read-only run can do).
 - Design A8 is extended in the audit repository from providers and checks to skills, MCP and project instructions.

@@ -362,7 +362,7 @@ Define custom providers in `~/.omp/agent/models.yml`:
 ```yaml
 providers:
   spark:
-    baseUrl: http://192.168.10.223:8000/v1
+    baseUrl: http://<REDACTED_PRIVATE_IP>:8000/v1
     api: openai-completions
     apiKey: dummy
     models:

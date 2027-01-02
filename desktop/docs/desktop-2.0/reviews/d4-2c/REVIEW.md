@@ -2,7 +2,7 @@
 
 > 审核者：`D42cReview`（没有参与 D4-2c 的实现）。
 > 运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-2c`，分支 `review/desktop-2.0-d4-2c`，起始 `2d87b36`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-d4-2c`，分支 `review/desktop-2.0-d4-2c`，起始 `2d87b36`。
 > 修复提交 `7e5de9d`（`D42c-IR-F01`）、`0f04d87`（`F02`）、`c7fd20e`（`F03`）排在本报告之前；本报告与台账、ACCEPTANCE §4.4 一起提交。
 
 ## 1. 范围

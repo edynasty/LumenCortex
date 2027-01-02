@@ -1,7 +1,7 @@
 #!/bin/bash
 # Final gate recipe for the OV remediation branch. Read-only with respect to the repository.
 set -u
-W=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-opus-ov-remediation-20261122
+W=<WORKSPACE_ROOT>/wt/core-adr-0024-opus-ov-remediation-20261122
 D=/private/tmp/lc-ov-remediation/final
 LOG=$D/gates.log
 cd "$W" || exit 99

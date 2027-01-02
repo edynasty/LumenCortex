@@ -1,5 +1,5 @@
 # R3-01 real exFAT probe, 2026-11-19T14:19:56Z, macOS 27.0.1 arm64, go1.26.5
-# mount: /dev/disk8s1 on /private/tmp/lc-adr0024-r3/mnt-ExFAT (exfat, local, nodev, nosuid, noowners, noatime, nobrowse, fskit, mounted by tangxingpeng)
+# mount: /dev/disk8s1 on /private/tmp/lc-adr0024-r3/mnt-ExFAT (exfat, local, nodev, nosuid, noowners, noatime, nobrowse, fskit, mounted by <REDACTED_USER>)
 ##### head 2ba79ae (pre-fix)
     zz_probe_r301_exfat_test.go:34: CREATE err=operation not supported
     zz_probe_r301_exfat_test.go:35: CREATE code=""

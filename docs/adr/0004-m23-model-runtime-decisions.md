@@ -15,7 +15,7 @@ candidates first and retains cooled ones for a later first attempt, respecting e
 Historical `model.candidates`/`model.candidates.cooldown` decisions replay their original algorithms.
 Live progress-based effort escalation is removed; old effort decisions remain replayable with private
 historical inputs. D3/D4/D5 error, output-limit and endpoint boundaries are unchanged. See the
-[current provider contract](../go-provider.md#retrying-availability-failures).
+[current provider contract](../reference/go-provider.md#retrying-availability-failures).
 
 ## Context
 
@@ -104,7 +104,7 @@ D7 (build required provider clients before the run transaction) was already deci
   it changes the effort enum, the chat-completions mapping, `ClampEffort` and the Desktop effort
   picker together.
 - **Boundary:** `provider/anthropic` (request building, client, factory), `config` (format table,
-  merged-catalog validation, resolved default), `docs/go-provider.md` and the
+  merged-catalog validation, resolved default), `docs/reference/go-provider.md` and the
   `reasoning.format` enum of `docs/lumencortex.schema.json`. Task State, persistence, routing,
   failover and reasoning echo are untouched.
 - **Validation:** the budget encoding is pinned by a golden test whose bytes were captured from the

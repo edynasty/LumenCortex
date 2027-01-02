@@ -61,10 +61,10 @@ pkg=internal/editing compile_exit=0
 pkg=internal/toolset compile_exit=0
 pkg=internal/agent compile_exit=0
 pkg=internal/session compile_exit=0
--rwxr-xr-x@ 1 tangxingpeng  staff    20M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/agent-r6-win.test.exe
--rwxr-xr-x@ 1 tangxingpeng  staff   8.6M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/editing-r6-win.test.exe
--rwxr-xr-x@ 1 tangxingpeng  staff   7.7M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/session-r6-win.test.exe
--rwxr-xr-x@ 1 tangxingpeng  staff    16M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/toolset-r6-win.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff    20M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/agent-r6-win.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff   8.6M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/editing-r6-win.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff   7.7M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/session-r6-win.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff    16M Nov 20 19:51 /var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T//lc-r6-xbuild.llOoag/toolset-r6-win.test.exe
 
 post_dirty_files=0
 exit=0

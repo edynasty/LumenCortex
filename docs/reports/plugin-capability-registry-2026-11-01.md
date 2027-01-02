@@ -5,7 +5,7 @@
   deadline).
 - **Decision:** [ADR-0021](../adr/0021-capability-registry-and-mcp-lifecycle.md) (new), amending
   [ADR-0012](../adr/0012-core-plugin-platform.md) and [ADR-0013](../adr/0013-project-inputs-and-workspace-trust.md).
-- **User documentation:** [plugins-mcp-templates.md](../plugins-mcp-templates.md).
+- **User documentation:** [plugins-mcp-templates.md](../reference/plugins-mcp-templates.md).
 
 ## Scope
 

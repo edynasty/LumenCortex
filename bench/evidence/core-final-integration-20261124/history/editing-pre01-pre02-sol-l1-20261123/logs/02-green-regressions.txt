@@ -1,5 +1,5 @@
 start=2026-11-23T09:28:13Z
-cwd=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-editing-pre01-pre02-sol-l1-20261123
+cwd=<WORKSPACE_ROOT>/wt/core-editing-pre01-pre02-sol-l1-20261123
 command=go test -count=1 -v -run TestSolPREL1UnsupportedSwapRefused\|TestOpusPRE01HardLinkedUpdateRefusedBeforeAnyWrite ./internal/editing 
 === RUN   TestSolPREL1UnsupportedSwapRefused
 --- PASS: TestSolPREL1UnsupportedSwapRefused (0.02s)

@@ -2,10 +2,10 @@
 
 - **Decision / Package:** Owner Decision `D5` (`COG-EXPERIENCE-STEP-DEADLOCK` / `IDEP-P5-5`) — `PR-FIX-EXPERIENCE-A2`
 - **Authorization Source:** `bench/evidence/final-owner-decision-freeze-20261206/OWNER_DECISION_FREEZE.md`, `PLANNER_AUTHORIZATION_REQUESTS.md`, `DECISION_DISAGREEMENTS.md`
-- **Worktree / Branch:** `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-experience-narrowed-a2` on `fix/core-experience-narrowed-a2`
+- **Worktree / Branch:** `<WORKSPACE_ROOT>/wt/core-experience-narrowed-a2` on `fix/core-experience-narrowed-a2`
 - **Frozen Base:** Commit `4f3acecd50044920071400003ff80c41af79c88b` / Tree `15fb93cf4ffc67a9e84b4cc9f2c61f57996d91fb`
 - **Status:** `READY_FOR_REVIEW` / `SELF_VERIFIED` (independent acceptance review owned by Sol; Neon does not self-approve)
-- **Raw Evidence & Sealed Receipt (outside Git):** `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/pr-fix-experience-a2-20261206/` (`TEST_RECEIPT.json`, `SHA256SUMS`, raw `.log` files)
+- **Raw Evidence & Sealed Receipt (outside Git):** `<WORKSPACE_ROOT>/bench/evidence/pr-fix-experience-a2-20261206/` (`TEST_RECEIPT.json`, `SHA256SUMS`, raw `.log` files)
 
 ---
 

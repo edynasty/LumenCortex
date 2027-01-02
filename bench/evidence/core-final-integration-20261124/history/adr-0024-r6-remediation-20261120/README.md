@@ -1,7 +1,7 @@
 # ADR-0024 R6 Remediation Evidence Directory (2026-11-20)
 
 - **Repository:** `LumenCortex-Core`
-- **Branch:** `fix/adr-0024-r6-safety-20261120` (isolated worktree `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r6-20261120`)
+- **Branch:** `fix/adr-0024-r6-safety-20261120` (isolated worktree `<WORKSPACE_ROOT>/wt/core-adr-0024-r6-20261120`)
 - **R5 Input Baseline:** `fix/adr-0024-r5-rollback-safety-20261120@bfc493634d819bc3be7d30d669bbb2fbef30212e` (frozen R5 code candidate `b1fb4324da96d066a360a90ca792d81ac2a37d68`)
 - **R6 Code Commits:**
   - Commit 1 (`internal/editing` — `R5-01` & `R5-06` safe Windows handling/tests): `4341d3bddeb78c0a052416cd1cd4194e7cf09233`

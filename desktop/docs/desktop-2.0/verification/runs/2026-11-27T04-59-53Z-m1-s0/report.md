@@ -1,7 +1,7 @@
 # UI probe report: m1-s0
 
 - result: **pass**
-- bundle: `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app`
+- bundle: `<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app`
 - bundle version: `{"app":"LumenCortex Desktop","appVersion":"0.1.0","commit":"f1b8fd559f1b96c2215d0ef6b3a2f94a50db3679","commitSource":"ldflags","builtAt":"2026-11-27T04:56:45Z","coreModule":"github.com/edynasty/LumenCortex","coreVersion":"v0.1.4","coreLocal":false,"coreRuntimeVersion":"0.1.4-preview","goVersion":"go1.26.5","goos":"darwin","goarch":"arm64","probe":true}`
 - macOS: 27.0.1
 - rendering gate: ok (visibility visible, raf true)

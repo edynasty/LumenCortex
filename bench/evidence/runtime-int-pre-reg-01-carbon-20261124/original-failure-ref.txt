@@ -24,7 +24,7 @@
      ```
 
 2. Core PRE-01/PRE-02 final integration report & PR #12 branch:
-   - Worktree path: `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-final-integration-20261124/docs/reports/core-final-integration-2026-11-24.md`
+   - Worktree path: `<WORKSPACE_ROOT>/wt/core-final-integration-20261124/docs/reports/core-final-integration-2026-11-24.md`
    - Commit / Branch / PR: `35409ca0e2015c631d3dd620a354124436a27d2d` / `integ/pre01-pre02-final-20261124` / PR #12 (`OPEN`, `https://github.com/edynasty/LumenCortex/pull/12`)
    - SHA256: `00eec92b1313c9e93723ff2912060c6d9abb2dad4128b39b519c7308bcbb518f`
 

@@ -2,7 +2,7 @@
 
 > 审核者：`M2A4IndependentReview`（没有参与 A2-4 与 M2-L06 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a4`，分支 `review/desktop-2.0-m2-a4`，起始 `8c1b50f`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a4`，分支 `review/desktop-2.0-m2-a4`，起始 `8c1b50f`。
 > 本报告所在的提交是本分支 HEAD；两个修复提交 `8a263e3`（`M2A4-IR-F02` 的回归测试）与 `ff64b9c`（`M2A4-IR-F01` 的读取修复）排在它之前。
 
 ## 1. 范围

@@ -1,6 +1,6 @@
 {
   "scenario": "/tmp/lc-s5-diag",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T04-22-58-572Z",
   "startedAt": "2026-11-27T04:22:58.576Z",
   "steps": [

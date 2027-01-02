@@ -6,7 +6,7 @@
 |---|---|
 | 审核者 | `M1FixVerification`（本报告的独立复核者，未参与下列任何一项修复） |
 | 运行时报告的模型 | `local/combo/deepseek-v4.1-flash` |
-| 工作树 | `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-verify-m1` |
+| 工作树 | `<WORKSPACE_ROOT>/wt/desktop-2.0-verify-m1` |
 | 分支 | `review/desktop-2.0-verify-m1` |
 | 起点 HEAD | `b45f6d1`（审核前未改动任何源码） |
 | 报告提交 | 本分支上只含本文件的唯一提交（`git log --oneline -1 -- docs/desktop-2.0/reviews/m1-verify/VERIFICATION.md`；不在报告里写它自身的 SHA，否则登记会改变该 SHA） |

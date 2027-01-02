@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u
-V=/private/tmp/lc-ov-remediation; O=$V/oracle; WT=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt
+V=/private/tmp/lc-ov-remediation; O=$V/oracle; WT=<WORKSPACE_ROOT>/wt
 for pair in "astra:core-adr-0024-sol-rev-01-astra-final-20261122" "remediation:core-adr-0024-opus-ov-remediation-20261122"; do
   n=${pair%%:*}; w=$WT/${pair#*:}; cd "$w"
   { echo "variant=$n HEAD=$(git rev-parse HEAD) editing.go=$(git rev-parse HEAD:internal/toolset/editing.go) GOMAXPROCS=2 $(go version) $(sysctl -n machdep.cpu.brand_string)"

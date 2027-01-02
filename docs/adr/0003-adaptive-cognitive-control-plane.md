@@ -301,13 +301,13 @@ Before adaptive control can be called validated:
 
 Canonical design:
 
-- `docs/cognitive-control-plane.md`
+- `docs/archive/cognitive-control-plane.md`
 
 Related documents:
 
-- `docs/architecture.md`
-- `docs/attention-light-algorithm.md`
-- `docs/system-overview.md`
-- `docs/standalone-readiness.md`
-- `docs/documentation-guide.md`
+- `docs/architecture/architecture.md`
+- `docs/reference/attention-light-algorithm.md`
+- `docs/architecture/system-overview.md`
+- `docs/operations/standalone-readiness.md`
+- `docs/operations/documentation-guide.md`
 - `docs/adr/README.md`

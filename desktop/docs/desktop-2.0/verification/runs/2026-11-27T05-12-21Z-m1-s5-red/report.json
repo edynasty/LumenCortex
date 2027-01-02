@@ -1,5 +1,5 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s5",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s5",
   "bundle": "/tmp/s5o01-red/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T05-12-21-177Z",
   "startedAt": "2026-11-27T05:12:21.179Z",

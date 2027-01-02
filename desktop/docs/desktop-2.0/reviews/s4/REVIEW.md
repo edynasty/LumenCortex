@@ -1,7 +1,7 @@
 # S4 命令面板提供者、`F6`、重置布局、All Tabs 过滤与关闭锁宽 — 独立审核报告
 
 > 审核者：`S4IndependentReview`（没有参与 S4 的实现，也没有参与 S2-R 的修复）。运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-s4`，分支 `review/desktop-2.0-s4`，起始 `8ca750d`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-s4`，分支 `review/desktop-2.0-s4`，起始 `8ca750d`。
 > 本报告所在的提交是本分支 HEAD；两个修复提交按顺序排在 `8ca750d` 之后。
 
 ## 1. 范围

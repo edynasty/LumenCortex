@@ -1,6 +1,6 @@
 # ADR-0024 merged verification: execution summary (7aeb1607ffa588727c6fe04873f7b58a1dc16f15)
 
-- Worktree: /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-merged-verification-20261122 (detached)
+- Worktree: <WORKSPACE_ROOT>/wt/core-adr-0024-merged-verification-20261122 (detached)
 - HEAD 7aeb1607ffa588727c6fe04873f7b58a1dc16f15, tree 15ad21e5e6128e6a5f96c5621da2f40bc8115e58; porcelain-v1 empty before and after
 - Toolchain: go1.26.5 darwin/arm64 CGO_ENABLED=1, Darwin 27.0.0 arm64 (macOS 27.0.1 26A434); go mod verify: all modules verified; go-sqlite3 cgo files present
 - Evidence: before/, gates/, after/, SHA256SUMS (manifest)

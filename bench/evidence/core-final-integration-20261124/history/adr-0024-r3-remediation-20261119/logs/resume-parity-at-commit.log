@@ -1,4 +1,4 @@
-# archived R3 Resume parity probe (/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/adr-0024-r3-review-20261119/probes/head/internal/agent/zz_probe_r3_resume_test.go, sha256 555713cfc907582959e643b51f5b527d48785d36c6776c1a27c198a49e10a989) at code candidate 0155df659341dfa5e92904d461da669f69b3f305 (git archive snapshot); 2026-11-19T14:36:36Z; go1.26.5 darwin/arm64
+# archived R3 Resume parity probe (<WORKSPACE_ROOT>/bench/evidence/adr-0024-r3-review-20261119/probes/head/internal/agent/zz_probe_r3_resume_test.go, sha256 555713cfc907582959e643b51f5b527d48785d36c6776c1a27c198a49e10a989) at code candidate 0155df659341dfa5e92904d461da669f69b3f305 (git archive snapshot); 2026-11-19T14:36:36Z; go1.26.5 darwin/arm64
 === RUN   TestZZR3ResumeParity
 === RUN   TestZZR3ResumeParity/32768_4096
 === PAUSE TestZZR3ResumeParity/32768_4096

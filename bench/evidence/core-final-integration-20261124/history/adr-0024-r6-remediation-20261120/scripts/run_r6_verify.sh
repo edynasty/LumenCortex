@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-export PATH="/Users/tangxingpeng/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+export PATH="<USER_HOME>/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
 
-R6_WT="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r6-20261120"
-EVID_DIR="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/adr-0024-r6-remediation-20261120"
+R6_WT="<WORKSPACE_ROOT>/wt/core-adr-0024-r6-20261120"
+EVID_DIR="<WORKSPACE_ROOT>/bench/evidence/adr-0024-r6-remediation-20261120"
 LOG_DIR="${EVID_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 

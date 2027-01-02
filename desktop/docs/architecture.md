@@ -44,7 +44,7 @@ General, model, agent, global tool and global MCP settings work before a project
 Providers speak the wire protocol their catalog `package` selects — `openai-compatible` (chat
 completions), `openai-responses` (native Responses) or `anthropic-messages` — dispatched by
 Core's `provider.FromModel` inside the daemon. The editor preserves implicit workspace
-inheritance and cache overrides. See [provider policies](../../docs/go-provider.md#prompt-caching-and-session-affinity).
+inheritance and cache overrides. See [provider policies](../../docs/reference/go-provider.md#prompt-caching-and-session-affinity).
 The Fast control in General and the model list edits the identified model, not the entire agent route or a single message. Turning it off writes `none` so a provider's `priority` is not inherited. The provider and model forms only offer cache durations the chosen protocol accepts; inherit and off are distinct.
 
 Provider keys are never stored in `lumencortex.json`, the database, logs or frontend state. The

@@ -2,7 +2,7 @@
 
 > 审核者：`D42bReview`（没有参与 D4-2b 的实现）。
 > 运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-2b`，分支 `review/desktop-2.0-d4-2b`，起始 `4cbce3e`（父 `af7ed91`）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-d4-2b`，分支 `review/desktop-2.0-d4-2b`，起始 `4cbce3e`（父 `af7ed91`）。
 > 修复提交 `25f16dc`（`D42b-IR-F01`）排在本报告之前；本报告与台账、ACCEPTANCE §3.4 一起提交。
 
 ## 1. 范围

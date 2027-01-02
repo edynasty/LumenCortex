@@ -5,6 +5,6 @@ EXIT=0
 EXIT=0
 === GOOS=windows GOARCH=amd64 go test -c ./internal/editing ./internal/toolset ./internal/agent ===
 total 83912
--rwxr-xr-x@ 1 tangxingpeng  staff    19M Nov 19 15:45 agent.test.exe
--rwxr-xr-x@ 1 tangxingpeng  staff   5.6M Nov 19 15:45 editing.test.exe
--rwxr-xr-x@ 1 tangxingpeng  staff    16M Nov 19 15:45 toolset.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff    19M Nov 19 15:45 agent.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff   5.6M Nov 19 15:45 editing.test.exe
+-rwxr-xr-x@ 1 <REDACTED_USER>  staff    16M Nov 19 15:45 toolset.test.exe

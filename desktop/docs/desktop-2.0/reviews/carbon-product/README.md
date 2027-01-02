@@ -10,7 +10,7 @@
 
 | 项 | 核实值（2026-12-02） |
 |---|---|
-| Desktop 仓库 | `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Desktop` |
+| Desktop 仓库 | `<WORKSPACE_ROOT>/desktop` |
 | 待审实施分支 | `feat/desktop-2.0-dt-implementation`（工作树 `wt/desktop-2.0-dt-implementation`，干净且已推 `origin`） |
 | **待审候选 Commit** | `a19cf2cc653028bd1064377ed5a9ad04f6702a16` |
 | **待审 Tree SHA** | `f3d1d1e0640b56aaa129622e23067801fd31d696` |

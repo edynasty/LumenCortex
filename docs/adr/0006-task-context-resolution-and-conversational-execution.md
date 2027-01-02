@@ -27,7 +27,7 @@ Agent execution independently of `verified`/`failed`/`verification_unavailable` 
 failures never restart the Agent; verification-only retry preserves baseline and successful tools.
 Pending/unavailable delivery remains an objective obligation. This supersedes the 2026-11-03 delivery
 correction semantics below, not Workflow/Checks/Cancel/Deadline/Retry contracts. See
-[current API](../agent-runtime.md#explicit-task-delivery) and [evidence](../reports/task-delivery-2026-11-03.md).
+[current API](../reference/agent-runtime.md#explicit-task-delivery) and [evidence](../reports/task-delivery-2026-11-03.md).
 
 ## Context
 

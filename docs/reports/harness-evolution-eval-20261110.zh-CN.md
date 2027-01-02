@@ -21,4 +21,4 @@
 
 报告包含 macOS 与 Linux 的资源、重启、OOM、取消和 Artifact 场景。特定 Python 科学计算环境失败的场景被保留为失败证据，不计为通过。
 
-当前能力和限制见 [持久化 Eval 中文文档](../persistent-eval.zh-CN.md)。
+当前能力和限制见 [持久化 Eval 中文文档](../reference/persistent-eval.zh-CN.md)。

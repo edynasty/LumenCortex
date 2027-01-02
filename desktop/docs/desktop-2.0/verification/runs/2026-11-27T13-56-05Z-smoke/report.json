@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/smoke",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/smoke",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T13-56-05-630Z",
   "startedAt": "2026-11-27T13:56:05.633Z",
   "steps": [

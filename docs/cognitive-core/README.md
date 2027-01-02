@@ -1,6 +1,8 @@
 # Cognitive Core
 
-**Cognitive Core v1.0 integration, 2026-11-16.** Protected main `00344b5`; selected input `8c30f75`; isolated branch `integ/cognitive-core-v1-20261116`. Not merged or released. The [integration report](../reports/FINAL_COGNITIVE_CORE_V1_REPORT.md) binds engineering results and exact commits. [中文](README.zh-CN.md).
+> **Current `main` status (`2027-01-02`):** Cognitive Core v1.0 (`0014`–`0017`+) is **merged into `main`** alongside Context Space (ADR-0024) and ADR-0030 (`0.4.1-preview`, `Host API 1.25`, SQLite schema `0001`–`0056`). Long-horizon autonomous learning transfer remains `causal_benefit_unmeasured`. The dated `2026-11-16` integration summary below is preserved as historical context; see [Go runtime evidence](../operations/go-runtime-evidence.md) for current source and test anchors. [中文](README.zh-CN.md).
+
+**Historical v1.0 integration snapshot (2026-11-16):** Protected main `00344b5`; selected input `8c30f75`; isolated branch `integ/cognitive-core-v1-20261116`. The [integration report](../reports/FINAL_COGNITIVE_CORE_V1_REPORT.md) binds those engineering results and exact commits.
 
 **Review closure:** Astra completion, Fable FFR-001–017, Carbon ICRA-001–004 and Opus ICRA-V-001–003/V-T1 are included. Independent acceptance comes from the subsequent reviewers and the independent architecture review, not from this integration owner signing their own work. The [Finding Ledger](finding-ledger.md) records exact scopes and accepted limits without rewriting historical reports.
 

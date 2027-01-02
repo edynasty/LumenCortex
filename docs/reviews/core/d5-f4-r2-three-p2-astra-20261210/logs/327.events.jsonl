@@ -1,3 +1,0 @@
-{"Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestD5CatalogMaintenanceReadOnly","Action":"run"}
-{"Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Test":"TestD5CatalogMaintenanceReadOnly","Action":"pass","Elapsed":0.02}
-{"Package":"github.com/edynasty/LumenCortex/cmd/lcx-go","Action":"pass","Elapsed":1.879}

@@ -1,6 +1,6 @@
 # ADR-0019: Execution runtime — tool timeouts, run deadlines, background jobs, timers, diagnostics, run budgets (schema v8)
 
-> Current amendment: Managed agent commands yield after 60 s by default (`yield_sec` selects 1–300 s); the original process may continue under a renewable 3600 s lease. Supersedes the implicit foreground kill timeout for renewable jobs. Explicit hard timeouts, run deadlines, cancellation and withdrawal take priority. At expiry a local check may renew on fresh noninteractive progress. Otherwise notify the owner and allow a grace period. Silence alone never proves a deadlock. See [job controls](../agent-runtime.md).
+> Current amendment: Managed agent commands yield after 60 s by default (`yield_sec` selects 1–300 s); the original process may continue under a renewable 3600 s lease. Supersedes the implicit foreground kill timeout for renewable jobs. Explicit hard timeouts, run deadlines, cancellation and withdrawal take priority. At expiry a local check may renew on fresh noninteractive progress. Otherwise notify the owner and allow a grace period. Silence alone never proves a deadlock. See [job controls](../reference/agent-runtime.md).
 
 [ADR-0025](0025-subagent-recovery-contract.md) specifies the successor lifecycle: an ordinary
 turn and an explicit Run stop are different events. Run epochs fence terminal writes; a later
@@ -20,7 +20,7 @@ Loop, recovery waits, tools and owned children; Engine close waits for tracked p
 closing storage. Operation-level timeouts, explicit budgets and finite provider recovery remain.
 The availability allowance is shared across steps and same-contract Resume (ADR-0025); it is not a fee cap.
 No inferred progress/repetition detector or delivery-correction count decides when work ends. See the
-[current contract](../agent-runtime.md#runtime-loop) and [verification report](../reports/execution-retry-review-2026-11-03.md).
+[current contract](../reference/agent-runtime.md#runtime-loop) and [verification report](../reports/execution-retry-review-2026-11-03.md).
 
 ## Context
 
@@ -334,7 +334,7 @@ without commands or payloads.
 
 `Engine.DiagnosticStats().Resources` and `WorkspaceManager.ResourceSnapshot` sample on demand, never on admission or in a prompt. `resource.ObserveProcess` samples Go `HeapAlloc`, `HeapInuse` and `Sys` once per process, not once per workspace. They overlap RSS and Darwin `phys_footprint`; do not add them. On Linux RSS is resident pages × OS page size in bytes. `walkChildren` sums RSS once per distinct reachable PID from live LSP, ACP and background-job registrations, including pinned guards. Darwin also enumerates those private process groups; Linux follows the guard and command trees, not detached/reparented members. Shared pages can count in more than one PID. No platform provider means `unavailable`; churn, cancellation, incomplete reads or more than 512 processes mean `unknown`, not zero.
 
-`resource.ObserveSQLite` reports file and WAL lengths independently of page counts and the live connection's configured cache target: for page size $p$ bytes and `cache_size` $c$, the nominal target is $cp$ bytes for $c\ge0$ or $-1024c$ bytes otherwise. It is **not** measured cache use: the driver does not expose `sqlite3_db_status`. No available connection means no page sample. `Manager.UsedBytes` counts outstanding explicit reservations only (default soft/hard thresholds 768 MiB / 1 GiB); daemon admission still estimates Go `HeapInuse`. Observations neither adjust these counters nor introduce new limits. See [runtime reference](../agent-runtime.md#resource-diagnostics).
+`resource.ObserveSQLite` reports file and WAL lengths independently of page counts and the live connection's configured cache target: for page size $p$ bytes and `cache_size` $c$, the nominal target is $cp$ bytes for $c\ge0$ or $-1024c$ bytes otherwise. It is **not** measured cache use: the driver does not expose `sqlite3_db_status`. No available connection means no page sample. `Manager.UsedBytes` counts outstanding explicit reservations only (default soft/hard thresholds 768 MiB / 1 GiB); daemon admission still estimates Go `HeapInuse`. Observations neither adjust these counters nor introduce new limits. See [runtime reference](../reference/agent-runtime.md#resource-diagnostics).
 
 ### 6. Run budget
 
@@ -345,7 +345,7 @@ without commands or payloads.
 every run (child runs included); a run's `AgentOptions.Budget` (CLI: `LCX_MAX_TOOL_CALLS`,
 `LCX_MAX_MODEL_REQUESTS`, `LCX_TOKEN_BUDGET`, `LCX_COST_WARNING_USD`, `LCX_COST_LIMIT_USD`) overrides it field
 by field. Prices are the model's `cost`: `input` and `output` in USD per million tokens and, for cached
-input, the optional `cacheRead` and `cacheWrite` rates (`docs/go-provider.md`). They are configured list
+input, the optional `cacheRead` and `cacheWrite` rates (`docs/reference/go-provider.md`). They are configured list
 prices, never a bill, and a cache rate that is not configured is unknown, not zero (the cost model of
 commits `0cf717f` and `4b7a354`, 2026-11-24; this section amended 2026-11-26).
 
@@ -366,7 +366,7 @@ The runtime controls admission, never the model:
   a `tokenBudget` stop. A refused request is not sent; the run ends `interrupted` with
   `budget:model_requests`, `budget:tokens` or `budget:cost`. Uncapped runs (`tokenBudget == 0 &&
   costLimitUsd == 0`) retain eligible failover, retries and repairs.
-- Output of a legacy budget-encoded model (`docs/go-provider.md`): what the run's token and cost limits
+- Output of a legacy budget-encoded model (`docs/reference/go-provider.md`): what the run's token and cost limits
   leave after the request's input caps the `max_tokens` the request reserves. A request whose reasoning
   effort its own reserve holds (the run's `max_tokens`, else the model's output) and that cap does not is
   refused like any other request the budget refuses: it is not sent and the run ends `interrupted` with

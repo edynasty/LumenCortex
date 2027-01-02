@@ -701,7 +701,7 @@ func exePath() string {
 }
 
 func coreHead() string {
-	out, err := exec.Command("git", "-C", "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-rt", "rev-parse", "HEAD").Output()
+	out, err := exec.Command("git", "-C", "<WORKSPACE_ROOT>/wt/core-rt", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return ""
 	}

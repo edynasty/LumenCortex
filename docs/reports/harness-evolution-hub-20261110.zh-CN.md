@@ -19,4 +19,4 @@
 
 ## 边界
 
-Hub 不提供后台自动合并 Worker Worktree，也不创建第二个调度器。当前接口和限制见 [Agent Hub 中文文档](../agent-hub.zh-CN.md)。
+Hub 不提供后台自动合并 Worker Worktree，也不创建第二个调度器。当前接口和限制见 [Agent Hub 中文文档](../reference/agent-hub.zh-CN.md)。

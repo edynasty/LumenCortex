@@ -18,7 +18,7 @@
 
 目标为Core RC3的独立文档worktree：
 
-`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-host-platform-design/docs/reports/host-platform-20261201/`
+`<WORKSPACE_ROOT>/wt/core-host-platform-design/docs/reports/host-platform-20261201/`
 
 分支 `docs/core-host-platform-20261201`。仅报告目录及现有报告索引修改；生产代码、go.mod、已冻结ADR、Core/桌面现有工作区均不修改。没有git commit/push/merge/tag。原Core AGENTS.md内容摘要应保持 `84bb06cd73eb37997966e2d2e3cb8e8b181b27f97ff367d209f327bee818d1a0`。
 

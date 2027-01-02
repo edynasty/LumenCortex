@@ -2,7 +2,7 @@
 
 > 审核者：`M2A2IndependentReview`（没有参与 A2-2 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a2`，分支 `review/desktop-2.0-m2-a2`，起始 `a325826`（`feat/desktop-2.0-workbench` 的复制）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a2`，分支 `review/desktop-2.0-m2-a2`，起始 `a325826`（`feat/desktop-2.0-workbench` 的复制）。
 > 本报告所在的提交是本分支 HEAD；两个修复提交 `92ae368`（行布局）与 `ce88477`（截图重生成）排在它之前。
 
 ## 1. 范围

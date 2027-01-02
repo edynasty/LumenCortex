@@ -2,7 +2,7 @@
 # R3 remediation: real exFAT probe (macOS) + Linux ARM64 container editing/toolset tests at the
 # committed code candidate. Snapshot is `git archive` of the commit, so the tree is exactly that commit.
 set -u
-WT=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r3-20261119
+WT=<WORKSPACE_ROOT>/wt/core-adr-0024-r3-20261119
 R=/tmp/lc-adr0024-r3
 O=$R/remed
 C=$(git -C "$WT" rev-parse --verify 0155df659341dfa5e92904d461da669f69b3f305^{commit}) || exit 1

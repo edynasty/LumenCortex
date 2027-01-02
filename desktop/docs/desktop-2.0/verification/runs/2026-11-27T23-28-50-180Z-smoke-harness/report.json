@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness/scripts/ui-probe/scenarios/smoke",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness/scripts/ui-probe/scenarios/smoke",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T23-28-50-180Z",
   "startedAt": "2026-11-27T23:28:50.182Z",
   "steps": [
@@ -24,7 +24,7 @@
           "coreModule": "github.com/edynasty/LumenCortex",
           "coreVersion": "(devel)",
           "coreLocal": true,
-          "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-b21049c-desktop-harness",
+          "coreLocalPath": "<WORKSPACE_ROOT>/wt/core-b21049c-desktop-harness",
           "coreRuntimeVersion": "0.1.4-preview",
           "goVersion": "go1.26.5",
           "goos": "darwin",
@@ -129,7 +129,7 @@
     "coreModule": "github.com/edynasty/LumenCortex",
     "coreVersion": "(devel)",
     "coreLocal": true,
-    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-b21049c-desktop-harness",
+    "coreLocalPath": "<WORKSPACE_ROOT>/wt/core-b21049c-desktop-harness",
     "coreRuntimeVersion": "0.1.4-preview",
     "goVersion": "go1.26.5",
     "goos": "darwin",

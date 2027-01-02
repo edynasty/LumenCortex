@@ -64,7 +64,7 @@ CampaignBudget 跨 Run、重试、判断模型、子任务和派活。各维度�
 
 ## 上下文、Sentinel 与派活
 
-**Routine 子额度。** 默认只有终身总额。仅已审核的 Watch 契约可绑定 UTC 自然日、周（周一起）、月窗口。逐维预留 $\min(A_{lifetime}, A_{window}, A_{episode}, L_{attempt})$，未指定的子额度不参与。实际增量按授权、原领取窗口、Episode 唯一入账。暂停和重启不重置，换窗不解除费用不明或熔断。定时发现每个到期槽最多读取批准的一页（1–32 条），空页不分析。见[运行时示例](../agent-runtime.zh-CN.md#sentinel-上限)。
+**Routine 子额度。** 默认只有终身总额。仅已审核的 Watch 契约可绑定 UTC 自然日、周（周一起）、月窗口。逐维预留 $\min(A_{lifetime}, A_{window}, A_{episode}, L_{attempt})$，未指定的子额度不参与。实际增量按授权、原领取窗口、Episode 唯一入账。暂停和重启不重置，换窗不解除费用不明或熔断。定时发现每个到期槽最多读取批准的一页（1–32 条），空页不分析。见[运行时示例](../reference/agent-runtime.zh-CN.md#sentinel-上限)。
 
 **Sentinel 准入。** `stageCard` 取创建时间加 TTL（60–604800 秒，默认 86400）、原 Turn 或 Campaign 截止、授权到期中的最早值。`publishCard` 要求至少还剩 1000 毫秒。`withinCardLimit` 只统计同一会话中此前已发布的卡片：
 
@@ -73,7 +73,7 @@ CampaignBudget 跨 Run、重试、判断模型、子任务和派活。各维度�
 
 数量或拒绝条件不满足时，以 `repeated_decision_request` 阻塞。`turnRemainder` 从固定上限中扣除同一直接回合链中已回答的请求及已启动的工具回执；发送不明则阻塞。回答不补额度、不算验收证据。
 
-**触发与投递。** `advanceRoutineTimer` 用 UTC 毫秒计算。已到期槽 $d$、当前时间 $t\ge d$、批准间隔 $p$（60–31536000 秒换算为毫秒），只接纳 $s=d+\lfloor(t-d)/p\rfloor p$，下次为 $s+p$，不批量补跑。`notify.NextRetry` 第 2–6 次取 Retry-After 和带抖动的基准延迟的较大值；基准依次为 10 秒、1 分、5 分、30 分、2 小时，加基准的 $[0,10\%)$ 均匀抖动。不得到期后重试；显式末次重试仍受总计 7 次限制。见[运行时规则](../agent-runtime.zh-CN.md#sentinel-上限)。
+**触发与投递。** `advanceRoutineTimer` 用 UTC 毫秒计算。已到期槽 $d$、当前时间 $t\ge d$、批准间隔 $p$（60–31536000 秒换算为毫秒），只接纳 $s=d+\lfloor(t-d)/p\rfloor p$，下次为 $s+p$，不批量补跑。`notify.NextRetry` 第 2–6 次取 Retry-After 和带抖动的基准延迟的较大值；基准依次为 10 秒、1 分、5 分、30 分、2 小时，加基准的 $[0,10\%)$ 均匀抖动。不得到期后重试；显式末次重试仍受总计 7 次限制。见[运行时规则](../reference/agent-runtime.zh-CN.md#sentinel-上限)。
 
 实际与可展示提示共用装配路径。每 Run 固定 SOUL、授权 Skills 和 Memory 快照，系统层和工具前缀稳定，动态进度、预算和事件尾部追加，MCP 按需披露为动态后缀，限制工具结果。隔离允许时复用执行会话；亲和仅限会话，沿用现有降级和计量。不预热、不跨会话共享身份、不为缓存延迟撤权。
 

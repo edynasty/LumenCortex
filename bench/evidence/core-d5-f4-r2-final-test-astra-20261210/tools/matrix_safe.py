@@ -5,7 +5,7 @@ Never execute the original all-rows runner; two real quarantine-removal rows are
 import ast, hashlib, json, tempfile, sys, re, os
 from pathlib import Path
 from run_offline import run, sha, RAW
-REVIEW=Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/core-d5-f4-r2-three-p2-neon-review-20261210")
+REVIEW=Path("<WORKSPACE_ROOT>/bench/evidence/core-d5-f4-r2-three-p2-neon-review-20261210")
 RUNNER=REVIEW/"probes/run_neon_mutations.py"
 RESULT=REVIEW/"raw_logs/22_mutations.json"
 SAFE={"M4","P2T","P2S","P2D","P2O","P2E","NM-SUCC02-CONTRA","NM-SUCC02-BOUND-TRUE","NM-SUCC02-BOUND-LEQ","NM-SUCC03-RPC"}

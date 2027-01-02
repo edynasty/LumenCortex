@@ -333,7 +333,7 @@ func TestEngineLegacyEffortLockAndDefault(t *testing.T) {
 }
 
 // effort.auto.max bounds the level auto resolves, and a model whose reasoning.efforts lists nothing at or
-// below it has no auto level: the request carries no reasoning parameter (docs/go-provider.md, rule
+// below it has no auto level: the request carries no reasoning parameter (docs/reference/go-provider.md, rule
 // effort.auto_unavailable). On a legacy budget model that is a request without thinking, sent with the
 // output the model is configured for; it never ends the run before its first request.
 func TestEngineLegacyAutoWithoutAListedLevelSendsNoReasoning(t *testing.T) {

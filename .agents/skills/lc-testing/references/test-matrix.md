@@ -41,7 +41,7 @@ Why importers are not run wholesale: `runtime` imports almost every package (its
 | `*_test.go`, `testdata/**`, shared test helpers (e.g. `runtime/testutil_test.go`, other `TestMain` files) | TEST | each affected package; shared `runtime` helpers → whole `runtime` (probe first) | L1 per changed test + Test changes table (SKILL.md §5) |
 | `go.mod`, `go.sum` | WIDE | full module run | `go mod verify` |
 | `scripts/**`, `.github/workflows/**` | CI | — | `bash -n`; `.agents/skills/lc-testing/tests/parallel.sh` for the shard runner; `scripts/release-check.sh --mode local --allow-dirty --skip-tests`; hosted CI `NOT_RUN(hosted)` unless an authorized push runs it |
-| `src/**`, `tests/**`, `package*.json` (Node reference) | reference | — | `npm test`; historical reference only, not Go acceptance (`docs/validation.md`) |
+| `src/**`, `tests/**`, `package*.json` (Node reference) | reference | — | `npm test`; historical reference only, not Go acceptance (`docs/operations/validation.md`) |
 | `benchmarks/**`, workspace `bench/**` | harness | — | the harness's own offline tests; no Docker, trial or model request without Owner authorization |
 | Core `bench/evidence/**` (committed review evidence; own `go.mod`, so outside `./...`) | evidence | — | sealed: never edit; its probe `_test.go` files are history, not part of any gate |
 | Explicitly non-embedded Markdown/reST or license text | docs | — | L0 links/format; verify no fixture reads. Skill executable changes additionally run `.agents/skills/lc-testing/tests/regression.sh` with Bash |

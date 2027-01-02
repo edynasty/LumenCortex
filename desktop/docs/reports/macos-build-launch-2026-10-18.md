@@ -13,7 +13,7 @@ Status: **fixed and verified locally; not pushed.** Desktop worktree at `9282778
 1. **Missing executable: `wails dev` writes into the production bundle and deletes its binary on exit.**
    Wails v2.16 builds both modes into the same directory (`pkg/commands/build/build.go:92`, `BinDirectory = build/bin`) and the same bundle name (`pkg/commands/build/packager.go:69`, project name + `.app`). In dev mode `build.Build` still sets `Pack: true`, moves the dev binary to `Contents/MacOS/<CFBundleExecutable>` (`packager.go:82`), and on shutdown `killProcessAndCleanupBinary` removes that path (`cmd/wails/internal/dev/dev.go:188`). The C3 `wails build` at 16:06 produced a complete bundle; the `wails dev` sessions that followed replaced the binary with the dev build and removed it on exit, leaving a valid-looking shell. Reproduced twice: after each `wails dev` exit `Contents/MacOS` was empty and `scripts/verify-macos-bundle.sh` failed with "declared executable is missing".
 2. **`wails: command not found`: `~/go/bin` was not on `PATH`.**
-   The CLI was installed at `/Users/tangxingpeng/go/bin/wails` (v2.16.0), but no shell configuration added `$(go env GOPATH)/bin`. `zsh -ic 'which wails'` failed before the fix.
+   The CLI was installed at `<USER_HOME>/go/bin/wails` (v2.16.0), but no shell configuration added `$(go env GOPATH)/bin`. `zsh -ic 'which wails'` failed before the fix.
 
 A third defect surfaced while verifying dev mode: Wails' dev server (`localhost:34115`, `internal/project/project.go:182`) and the Vite dev server (`frontend/vite.config.ts`, `127.0.0.1:34115`) bound the same port, so `wails dev` logged `ERR | listen tcp 127.0.0.1:34115: bind: address already in use` and browser dev mode could not serve the Wails IPC endpoint.
 
@@ -21,7 +21,7 @@ A third defect surfaced while verifying dev mode: Wails' dev server (`localhost:
 
 | Change | Detail |
 |---|---|
-| `~/.zshrc` | Appends `~/go/bin` to `PATH` when absent (`case ":$PATH:" in …`). Verified with `zsh -ic 'which wails'` → `/Users/tangxingpeng/go/bin/wails`, `wails version` → v2.16.0. |
+| `~/.zshrc` | Appends `~/go/bin` to `PATH` when absent (`case ":$PATH:" in …`). Verified with `zsh -ic 'which wails'` → `<USER_HOME>/go/bin/wails`, `wails version` → v2.16.0. |
 | `com.wails.lumencortex-desktop` defaults | `NSOSPLastRootDirectory` was set to the workspace folder during verification so the native picker opens there. This is the app's own remembered picker folder; no application data was modified. |
 
 No global package installs, no system changes. Xcode Command Line Tools, Go, Node and Wails were already present.
@@ -43,10 +43,10 @@ No global package installs, no system changes. Xcode Command Line Tools, Go, Nod
 |---|---|
 | macOS | 27.0.1 (26A434), arm64 (Apple M1 Pro) |
 | Go | go1.26.5 darwin/arm64 (`/opt/homebrew/bin/go`) |
-| Wails CLI | v2.16.0 (`/Users/tangxingpeng/go/bin/wails`) |
+| Wails CLI | v2.16.0 (`<USER_HOME>/go/bin/wails`) |
 | Node / npm | v24.20.0 (mise) / 11.19.0 |
 | Xcode | 27.0 (27A266a), CLT installed |
-| Bundle | `/Users/tangxingpeng/IdeaProjects/me/LumenCortex-Desktop/build/bin/LumenCortex Desktop.app` |
+| Bundle | `<WORKSPACE_ROOT>/desktop/build/bin/LumenCortex Desktop.app` |
 | Executable | `Contents/MacOS/LumenCortex` — `Mach-O 64-bit executable arm64`, `lipo -archs` → `arm64`, ad-hoc signed (`codesign -dv`: `Signature=adhoc`, `Format=app bundle with Mach-O thin (arm64)`) |
 
 `scripts/verify-macos-bundle.sh` was exercised against the broken bundle, a bundle with the executable removed, a bundle without `Info.plist`, and a wrong-architecture request; all failed with the expected message. The rebuilt bundle passes.

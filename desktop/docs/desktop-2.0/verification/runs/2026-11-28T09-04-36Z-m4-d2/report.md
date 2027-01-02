@@ -1,8 +1,8 @@
 # UI probe report: m4-d2
 
 - result: **pass**
-- bundle: `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app`
-- bundle version: `{"app":"LumenCortex Desktop","appVersion":"0.1.0","commit":"5767d03ff8a06fed8988cb682afb4749320ed2a6-dirty","commitSource":"ldflags","builtAt":"2026-11-28T09:00:02Z","coreModule":"github.com/edynasty/LumenCortex","coreVersion":"(devel)","coreLocal":true,"coreLocalPath":"/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read","coreRuntimeVersion":"0.1.4-preview","goVersion":"go1.26.5","goos":"darwin","goarch":"arm64","probe":true}`
+- bundle: `<WORKSPACE_ROOT>/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app`
+- bundle version: `{"app":"LumenCortex Desktop","appVersion":"0.1.0","commit":"5767d03ff8a06fed8988cb682afb4749320ed2a6-dirty","commitSource":"ldflags","builtAt":"2026-11-28T09:00:02Z","coreModule":"github.com/edynasty/LumenCortex","coreVersion":"(devel)","coreLocal":true,"coreLocalPath":"<WORKSPACE_ROOT>/wt/core-req-02-host-file-read","coreRuntimeVersion":"0.1.4-preview","goVersion":"go1.26.5","goos":"darwin","goarch":"arm64","probe":true}`
 - macOS: 27.0.1
 - rendering gate: ok (visibility visible, raf true)
 - document.hasFocus(): false (the app is not the active app; focus-gated rendering may differ)

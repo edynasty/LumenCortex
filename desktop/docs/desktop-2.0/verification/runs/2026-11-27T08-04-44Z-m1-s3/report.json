@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s3",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s3",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T08-04-44-577Z",
   "startedAt": "2026-11-27T08:04:44.579Z",
   "steps": [

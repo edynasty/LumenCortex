@@ -2,7 +2,7 @@
 
 > 审核者：`M2A5IndependentReview`（没有参与 A2-5 与 M2-L07 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a5`，分支 `review/desktop-2.0-m2-a5`，起始 `37a763d`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a5`，分支 `review/desktop-2.0-m2-a5`，起始 `37a763d`。
 > 三个修复提交 `32c2a74506`（`M2A5-IR-F01`）、`a4d46fe341`（`M2A5-IR-F02`）与 `9f3f7e4b64`（`M2A5-IR-F03`）排在本报告之前。
 
 ## 1. 范围

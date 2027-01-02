@@ -1,7 +1,7 @@
 # UI probe report: lc-s5-diag
 
 - result: **pass**
-- bundle: `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app`
+- bundle: `<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app`
 - bundle version: `{"app":"LumenCortex Desktop","appVersion":"0.1.0","commit":"758c403a6f05da703e8747a60a286b76ab768453-dirty","commitSource":"ldflags","builtAt":"2026-11-27T04:18:48Z","coreModule":"github.com/edynasty/LumenCortex","coreVersion":"v0.1.4","coreLocal":false,"coreRuntimeVersion":"0.1.4-preview","goVersion":"go1.26.5","goos":"darwin","goarch":"arm64","probe":true}`
 - macOS: 27.0.1
 - rendering gate: ok (visibility visible, raf true)

@@ -35,7 +35,7 @@ LumenCortex 是拥有自身认知架构的 Coding Agent Harness，不绑定单�
 | Host API / Daemon 线协议 | Host API `1.25`（`hostapi.APIVersion`）/ Daemon 线协议 `1.0` |
 | SQLite 工作区 Schema | `0001`–`0056`（`0056_context_base_seq.sql`） |
 
-`v0.4.1` 与 `desktop/v0.4.1` 为不可变发行标签；当前 `main` 已包含 `0.4.1` 之后的提交（ADR-0030 可验证委托 Slice A–E、Desktop Muse/Agents 交付 UI，以及 `ContextEpoch` 迁移 `0056`）。具体验证范围与平台门禁见[验证记录](docs/validation.zh-CN.md)与[独立运行状态](docs/standalone-readiness.zh-CN.md)。
+`v0.4.1` 与 `desktop/v0.4.1` 为不可变发行标签；当前 `main` 已包含 `0.4.1` 之后的提交（ADR-0030 可验证委托 Slice A–E、Desktop Muse/Agents 交付 UI，以及 `ContextEpoch` 迁移 `0056`）。具体验证范围与平台门禁见[验证记录](docs/operations/validation.zh-CN.md)与[独立运行状态](docs/operations/standalone-readiness.zh-CN.md)。
 
 ## Runtime 决策：只使用 Go
 
@@ -90,7 +90,7 @@ Core 只使用 Go Runtime。已移除的 Node.js 原型可从 Git 历史查看�
 
 LumenCortex 支持 MCP Server、Skills，以及由宿主程序提供的 Go Plugin API。Plugin API 是扩展接口，不是面向公众的插件市场。
 
-ACP 授权的客户端 MCP 工具与全局、受信任项目的 `mcp.yaml` 工具共存。输入 `/` 浏览已启用技能，用 `/<skill-id> [补充指令]` 读取并执行。在全局配置加入 `skills: {roots: ["~/.omp/agent/skills"]}` 可只读接入 OMP 技能。见 [ACP 会话](docs/agent-runtime.zh-CN.md)。
+ACP 授权的客户端 MCP 工具与全局、受信任项目的 `mcp.yaml` 工具共存。输入 `/` 浏览已启用技能，用 `/<skill-id> [补充指令]` 读取并执行。在全局配置加入 `skills: {roots: ["~/.omp/agent/skills"]}` 可只读接入 OMP 技能。见 [ACP 会话](docs/reference/agent-runtime.zh-CN.md)。
 
 ## 构建与运行 Go CLI
 
@@ -112,11 +112,11 @@ go run ./cmd/lcx sessions
 go run ./cmd/lcx agent "检查当前仓库并修复失败的测试"
 ```
 
-Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/go-provider.zh-CN.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
+Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/reference/go-provider.zh-CN.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
 
-原生 `/v1/responses` 选 `openai-responses`，Chat Completions 选 `openai-compatible`，Messages 选 `anthropic-messages`。主运行默认发送会话亲和头；Responses 自动附缓存键，Messages 默认标记五分钟前缀缓存，Chat 默认不增加请求体字段。详见[配置示例与关闭方式](docs/go-provider.zh-CN.md#提示词缓存与会话亲和)。
+原生 `/v1/responses` 选 `openai-responses`，Chat Completions 选 `openai-compatible`，Messages 选 `anthropic-messages`。主运行默认发送会话亲和头；Responses 自动附缓存键，Messages 默认标记五分钟前缀缓存，Chat 默认不增加请求体字段。详见[配置示例与关闭方式](docs/reference/go-provider.zh-CN.md#提示词缓存与会话亲和)。
 
-在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx`（或绝对路径）、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx -v` 和 `lcx --version` 只打印一行版本，`lcx version` 显示完整构建信息，都不打开工作区。`lcx provider check` 只校验配置，不发送模型请求。
+在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx`（或绝对路径）、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/reference/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx -v` 和 `lcx --version` 只打印一行版本，`lcx version` 显示完整构建信息，都不打开工作区。`lcx provider check` 只校验配置，不发送模型请求。
 
 **外部智能体。** 在受信任的工作区新建任务时可选择 **LumenCortex**、**OMP**、**Antigravity**、**OpenCode** 或自定义 ACP v1 引擎。同一会话固定使用所选引擎。`lcx harness opencode --probe` 只读取可选配置，不发送提示词；可换成 `omp`、`agy` 或自定义 ID。按返回的 ID 使用 `lcx harness omp --set ID=VALUE --context src -- "审查这次改动"`，通过 `lcx harness omp --session 会话ID -- "继续提问"` 续聊。新建时加 `--worktree` 可使用独立检出目录。首次登录可执行 `omp login`、`agy acp --login` 或 `opencode auth login`。绑定会话的 `--probe --session 会话ID` 只读；请在下一条消息上使用 `--set`。Desktop 最多复用空闲进程五分钟。若仍有未超时且不支持恢复或加载的驻留进程，关闭工作区须经确认。进程退出后需对端支持恢复或加载，且已确认的设置恢复成功，才能续聊。
 
@@ -136,7 +136,7 @@ curl -fsSL https://raw.githubusercontent.com/edynasty/LumenCortex/main/scripts/i
 
 没有匹配的发行包时，默认从 `LCX_SOURCE_DIR` 或当前 Core 工作树构建。请只在可信仓库中使用。`lcx update --source [目录]` 跳过 GitHub，仅显式加 `--pull` 才执行快进拉取。新二进制通过 `--version` 检查后才原子替换。加 `--restart-daemon` 可重启正在运行的默认守护进程；否则请手动重启并重连 ACP 客户端。签名应用内的守护进程随 Desktop 整体更新。
 
-ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。`reasoning.persist: false` 停止保存供历史展示的可见思考，`LCX_ACP_THOUGHT_STREAM=0` 关闭实时推送。历史思考不回填模型输入。[YAML 示例](docs/configuration-example.md) 包括任务租约、`/compact`、存储与标题配置。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
+ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/reference/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。`reasoning.persist: false` 停止保存供历史展示的可见思考，`LCX_ACP_THOUGHT_STREAM=0` 关闭实时推送。历史思考不回填模型输入。[YAML 示例](docs/configuration-example.md) 包括任务租约、`/compact`、存储与标题配置。参见[日常功能开关](docs/reference/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/reference/plugins-mcp-templates.zh-CN.md)。
 
 ## 开发与验证
 
@@ -154,39 +154,16 @@ Node.js（22+）用于 Desktop 前端构建和 Mermaid 图表渲染，运行 Cor
 
 ## 文档
 
-建议从[中文文档目录](docs/README.zh-CN.md)开始；[English documentation index](docs/README.md)。
+建议从[中文文档目录](docs/README.zh-CN.md)开始（[English](docs/README.md)）——按软件工程 6 层结构组织：
 
-常用文档：[Agent Runtime](docs/agent-runtime.zh-CN.md) · [Agent Hub](docs/agent-hub.zh-CN.md) · [DAP 调试](docs/dap-debugger.zh-CN.md) · [持久化 Eval](docs/persistent-eval.zh-CN.md) · [安全与信任](docs/security-and-trust.zh-CN.md) · [Cognitive Core](docs/cognitive-core/README.zh-CN.md)。
-
-- [Cognitive Core 总览](docs/cognitive-core/README.zh-CN.md)
-- [Cognitive Core 总体架构](docs/cognitive-core/architecture.zh-CN.md)
-- [认知能力现状](docs/cognitive-core/capabilities.zh-CN.md)
-- [记忆管理：短期、长期、压缩和保留](docs/cognitive-core/memory-lifecycle.zh-CN.md)
-- [Cognitive Core 后续工作](docs/cognitive-core/roadmap.zh-CN.md)
-- [Agent Harness 总览](docs/harness/README.zh-CN.md)
-- [Agent Harness 能力清单](docs/harness/capabilities.zh-CN.md)
-- [Agent Harness 后续改进方向](docs/harness/roadmap.zh-CN.md)
-
-- [系统概览](docs/system-overview.md)
-- [架构图](docs/architecture-diagrams.md)
-- [Agent 执行流程](docs/execution-flow.md)
-- [Agent Runtime](docs/agent-runtime.md)
-- [Hashline 与 AST 编辑](docs/reports/harness-evolution-editing-20261110.md)
-- [DAP 调试器](docs/dap-debugger.md)
-- [持久化 Eval](docs/persistent-eval.md)
-- [Agent Hub](docs/agent-hub.md)
-- [Workflow Contract](docs/workflow-contract.md)
-- [安全与信任边界](docs/security-and-trust.md)
-- [验证证据](docs/validation.md)
-- [独立 Agent 就绪度与已知差距](docs/standalone-readiness.md)
-- [Go 生产 Runtime 与迁移历史](docs/go-runtime-migration.md)
-- [Go Provider 配置](docs/go-provider.md)
-- [Plugin 与 MCP 模板](docs/plugins-mcp-templates.md)
-- [架构决策记录（中文）](docs/adr/README.zh-CN.md) · [English](docs/adr/README.md)
-- [开放产品设计推理语料（中文）](docs/design-reasoning/README.zh-CN.md) · [English](docs/design-reasoning/README.md)
-- [脱敏项目聊天记录归档（中文）](docs/chat-archives/README.zh-CN.md) · [English](docs/chat-archives/README.md)
-- [LumenCortex 实现原则](docs/implementation-principles.zh-CN.md) · [English](docs/implementation-principles.md)
-- [实施与审查报告目录](docs/reports/README.zh-CN.md) · [English](docs/reports/README.md)
+| 层级 | 目录 | 核心入口 |
+|---|---|---|
+| **系统架构** | `docs/architecture/` | [系统概览](docs/architecture/system-overview.zh-CN.md)、[架构图](docs/architecture/architecture-diagrams.zh-CN.md)、[Agent 执行流程](docs/architecture/execution-flow.zh-CN.md)、[实现原则](docs/architecture/implementation-principles.zh-CN.md) |
+| **规范与参考** | `docs/reference/`、`docs/harness/`、`docs/cognitive-core/` | [Agent Runtime](docs/reference/agent-runtime.zh-CN.md)、[数据模型](docs/reference/data-model.zh-CN.md)、[Workflow Contract](docs/reference/workflow-contract.zh-CN.md)、[Go Provider 配置](docs/reference/go-provider.zh-CN.md)、[安全与信任](docs/reference/security-and-trust.zh-CN.md)、[Host 边界](docs/reference/host-boundary.zh-CN.md)、[Agent Harness](docs/harness/README.zh-CN.md)、[Cognitive Core](docs/cognitive-core/README.zh-CN.md)、[YAML 示例](docs/configuration-example.md) |
+| **桌面端** | `desktop/docs/` | [Desktop 文档总索引](desktop/docs/README.md)、[Desktop README](desktop/README.md)、[Desktop 架构](desktop/docs/architecture.md)、[发布流程](desktop/docs/release-process.md) |
+| **验证与治理** | `docs/operations/`、`benchmarks/` | [Go 运行时证据索引](docs/operations/go-runtime-evidence.md)、[验证证据](docs/operations/validation.zh-CN.md)、[独立就绪度与限制](docs/operations/standalone-readiness.zh-CN.md)、[文档编写规范](docs/operations/documentation-guide.zh-CN.md)、[基准评测](benchmarks/README.md) |
+| **决策与推演** | `docs/adr/`、`docs/design-reasoning/` | [架构决策记录 ADR（`0001`–`0030`）](docs/adr/README.zh-CN.md)、[设计推理语料（`DR-0001`）](docs/design-reasoning/README.zh-CN.md) |
+| **历史归档** | `docs/archive/`、`docs/reports/`、`docs/reviews/`、`docs/chat-archives/` | [历史归档总览](docs/archive/README.zh-CN.md)、[实施与里程碑报告](docs/reports/README.zh-CN.md)、[正式独立审查](docs/reviews/README.md)、[脱敏聊天归档](docs/chat-archives/README.zh-CN.md)、[归档证据包](bench/evidence/README.md) |
 
 ## 当前发布边界
 

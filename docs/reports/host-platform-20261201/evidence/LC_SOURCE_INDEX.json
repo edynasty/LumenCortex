@@ -18,7 +18,7 @@
   },
   "collection": {
     "transport": "CodeBridge native bash; explicitly bounded source-file allowlist",
-    "native_cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex",
+    "native_cwd": "<WORKSPACE_ROOT>",
     "batch_observed_at_utc": [
       "2026-12-01T04:11:39.223446+00:00",
       "2026-12-01T04:11:53.130705+00:00",
@@ -41,7 +41,7 @@
   "repositories": [
     {
       "id": "core",
-      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "tree": "4d54c1941362fa81f0e6c0064db493ea86a09451",
       "branch_at_observation": "main",
@@ -52,7 +52,7 @@
     },
     {
       "id": "harness",
-      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "tree": "b876d070081c2eeb55b6bbe5238831328a0f75f9",
       "branch_at_observation": "feat/desktop-2.0-harness",
@@ -63,7 +63,7 @@
     },
     {
       "id": "workbench",
-      "absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench",
       "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
       "tree": "0a30d7f469e0bf2ee00c5c168e7172f404d4df69",
       "branch_at_observation": "feat/desktop-2.0-workbench",
@@ -77,7 +77,7 @@
   "entries": [
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/engine.go",
       "git_blob_oid": "a64c7ef7a0abc8f9324500ec7ff3cf584c7a82db",
@@ -128,7 +128,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/supervisor.go",
       "git_blob_oid": "a71fdb9fb5eadf6b12352e3499ba496e2726b30f",
@@ -179,7 +179,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/shutdown.go",
       "git_blob_oid": "c4de8018c4899134855bb57f2af151f263188f22",
@@ -230,7 +230,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/events.go",
       "git_blob_oid": "f6c8760d29fa4750d805498e8c565e65ea190300",
@@ -286,7 +286,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/runtime_events.go",
       "git_blob_oid": "d01422d38e5fb0ad990f106af593ee6161741306",
@@ -337,7 +337,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/plugins.go",
       "git_blob_oid": "a0709ac88c6a8dab35870f92f5622dede533d1ae",
@@ -393,7 +393,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/capabilities.go",
       "git_blob_oid": "f539b720c61b5c4b8c84845305fc2e9e9b95f6d2",
@@ -449,7 +449,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/launch_contract.go",
       "git_blob_oid": "dff348d7841c704e0586c04ef3c75e4857770e9d",
@@ -470,7 +470,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/child_recovery.go",
       "git_blob_oid": "2278577eebfd4d73b25e49d4d91e7da3acbd23dc",
@@ -516,7 +516,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/hub.go",
       "git_blob_oid": "95eb48e3914a0116be2caf4452075a316284e222",
@@ -567,7 +567,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/hub_leases.go",
       "git_blob_oid": "826b1443a8fb0b88d2dee112501febb6f8c510dd",
@@ -623,7 +623,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/workspace_file.go",
       "git_blob_oid": "e1459b78ddaae6fb5472fb31efd69e4ce45a26a1",
@@ -669,7 +669,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/editing.go",
       "git_blob_oid": "1c8df6f258eee086c8469a0969bf1949bb4f9cc1",
@@ -715,7 +715,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/lsp.go",
       "git_blob_oid": "59640225cd2dc1ed83ffc131ebc5a9d41a1a6afb",
@@ -771,7 +771,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/dap_debugger.go",
       "git_blob_oid": "a3d889637d83abb57e2c1f69a6a32e8b895385cd",
@@ -827,7 +827,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/agent.go",
       "git_blob_oid": "2c7621da1c7df9d47651db55729b5a71db78f4fa",
@@ -858,7 +858,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/tasks.go",
       "git_blob_oid": "8ee391fe1fa4fb89e1d168f7d1b04f3751704da9",
@@ -909,7 +909,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/jobs.go",
       "git_blob_oid": "7273e95346b87b6e62f35d15e2989c34cb9e7a83",
@@ -960,7 +960,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/revoke.go",
       "git_blob_oid": "efe5d03a3e9c623423d36285c9b87a7b6a698241",
@@ -981,7 +981,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/worktree.go",
       "git_blob_oid": "3884c574e30ac9b6612a3d61350b69205364b80a",
@@ -1037,7 +1037,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/worktree_safety.go",
       "git_blob_oid": "7d669657dadf44ae7221174b10178e8e4d8f1b8f",
@@ -1073,7 +1073,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/hub_control.go",
       "git_blob_oid": "20e5154d9201dbbd4a48ae4e574fdd1e244307ff",
@@ -1129,7 +1129,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/approvals.go",
       "git_blob_oid": "01422b3f3c5dd3914f0c323d35345b3cc9638def",
@@ -1185,7 +1185,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/child_reconciliation.go",
       "git_blob_oid": "237016c52a00f3f9bc976dba180b1ecbf53528e5",
@@ -1216,7 +1216,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/child_recovery_grant.go",
       "git_blob_oid": "773680d8ba942eb70514f065757902a4e24dace2",
@@ -1237,7 +1237,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/cognitive_lifecycle.go",
       "git_blob_oid": "7fa771bd5eae6c086e755941412523acdee36bc1",
@@ -1278,7 +1278,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/cognition_posture.go",
       "git_blob_oid": "1f5bc18e69b7f71ec0d2d3edff48c51040d2440f",
@@ -1329,7 +1329,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/projection.go",
       "git_blob_oid": "d31d87551963ba98cd45712849dc960a777d720b",
@@ -1350,7 +1350,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/taskstate.go",
       "git_blob_oid": "2d960169149cced05d38a6043d51949c2448582e",
@@ -1406,7 +1406,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/inspector.go",
       "git_blob_oid": "e3cf93b6f5d3b6345e46343e189dd33cff20727e",
@@ -1442,7 +1442,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/repository.go",
       "git_blob_oid": "e760743ff82f42af108f659a8fee38d2a1b10ab8",
@@ -1483,7 +1483,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "runtime/transcript.go",
       "git_blob_oid": "db4b1b3ecde7e8635cae34c77dff962a4416f608",
@@ -1514,7 +1514,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "internal/session/runtime_events.go",
       "git_blob_oid": "91f417b556e960942c4eefad43be36f7ca3850c3",
@@ -1560,7 +1560,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "internal/session/reconcile.go",
       "git_blob_oid": "2f29b1d16e49ca384ab15fe515aa32d646b24bc5",
@@ -1596,7 +1596,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "internal/session/start.go",
       "git_blob_oid": "c3c15e2592054a183c9f40e65eb02643522f1a0f",
@@ -1622,7 +1622,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "internal/session/store.go",
       "git_blob_oid": "8652017166f079654b4f36176536c08d35e47891",
@@ -1673,7 +1673,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "internal/session/approvals.go",
       "git_blob_oid": "dfe5c135986fa5d241cdc7ab1df34c5a0083cfa4",
@@ -1729,7 +1729,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "pluginapi/pluginapi.go",
       "git_blob_oid": "302ddc045ccf23da0e8de555a8a63c6e96394f2c",
@@ -1765,7 +1765,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "pluginapi/sessionimport.go",
       "git_blob_oid": "71620a984567375de6aec7f57b72f6cee7fc20d7",
@@ -1796,7 +1796,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "protocol/agent.go",
       "git_blob_oid": "5d3cecc092423245a229b841dc386eba15dee939",
@@ -1852,7 +1852,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "go.mod",
       "git_blob_oid": "cbbde0e822843244d967a0b78fbfae3310f3b660",
@@ -1871,7 +1871,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0012-core-plugin-platform.md",
       "git_blob_oid": "4d9956620c338be0a80dcf8bae5cbf2ecf3bb651",
@@ -1928,7 +1928,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0021-capability-registry-and-mcp-lifecycle.md",
       "git_blob_oid": "acedbebf0d96b1c9adf550ef0a974642eb1540e6",
@@ -1985,7 +1985,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0025-subagent-recovery-contract.md",
       "git_blob_oid": "4f1e9a2303a5637c290c0137c21250393359482f",
@@ -2030,7 +2030,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0016-external-state-and-workspace-binding.md",
       "git_blob_oid": "15d1b5e5a23075324b979a3309d47be8a24ec9ae",
@@ -2087,7 +2087,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0019-execution-runtime.md",
       "git_blob_oid": "e38714b5de9389f7d90c56ae85aeba974f59e464",
@@ -2144,7 +2144,7 @@
     },
     {
       "repository": "core",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core",
+      "repository_absolute_path": "<WORKSPACE_ROOT>",
       "revision": "d0e631d4830ee82b2f1e91bc1367e8b1915928da",
       "relative_path": "docs/adr/0023-unified-cognitive-lifecycle.md",
       "git_blob_oid": "f87269da61d15d7c09a6d86756d9853031eb60de",
@@ -2197,7 +2197,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/runtime.go",
       "git_blob_oid": "4646640b8f0ab3c165d1670870486af7a3a1b9fc",
@@ -2248,7 +2248,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "terminal.go",
       "git_blob_oid": "c48a1e29e84d2a3433478190d9c845d728d5a765",
@@ -2289,7 +2289,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "quit.go",
       "git_blob_oid": "2e2cf81ca87e4348296ddf1ba53b99e8f140f5d1",
@@ -2325,7 +2325,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/hub_events.go",
       "git_blob_oid": "478339ce715da7f07c8e32f73d0cc86d6d556b26",
@@ -2356,7 +2356,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "go.mod",
       "git_blob_oid": "bc341b037ac66934e5e33396a1336e9f9cd0c55f",
@@ -2375,7 +2375,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "app.go",
       "git_blob_oid": "6916619dec39669d7b3a26c8cfa4784457f28a29",
@@ -2431,7 +2431,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/runtime_events.go",
       "git_blob_oid": "22073b6ab6645721c524f8d28a77897511b2b0f5",
@@ -2472,7 +2472,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/editing.go",
       "git_blob_oid": "32ecd3d37ec93a4ec28fddd3bf0079fca1b70938",
@@ -2513,7 +2513,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/lsp.go",
       "git_blob_oid": "7466b50b240b265188d934651d0163683f4964bd",
@@ -2569,7 +2569,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "internal/backend/dap_debugger.go",
       "git_blob_oid": "0df1e0dcebc7489387dc80c2b2899b58c0158870",
@@ -2625,7 +2625,7 @@
     },
     {
       "repository": "harness",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-harness",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-harness",
       "revision": "86ef5c3380f6dec75a421aacb139b52fe89b4013",
       "relative_path": "scripts/with-local-core.sh",
       "git_blob_oid": "460b00603b61b9091fd6438f649507f9e9db14fa",
@@ -2640,7 +2640,7 @@
     },
     {
       "repository": "workbench",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench",
       "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
       "relative_path": "internal/backend/runtime.go",
       "git_blob_oid": "d460e3a1690a1bf6442010447333d3ed25e25121",
@@ -2691,7 +2691,7 @@
     },
     {
       "repository": "workbench",
-      "repository_absolute_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench",
+      "repository_absolute_path": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench",
       "revision": "06e59fc782382ce404f5ba75c6cb0bf550d44427",
       "relative_path": "go.mod",
       "git_blob_oid": "bc341b037ac66934e5e33396a1336e9f9cd0c55f",

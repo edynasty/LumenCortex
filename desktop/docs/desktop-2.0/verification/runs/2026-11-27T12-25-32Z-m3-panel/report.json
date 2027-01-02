@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m3-panel",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m3-panel",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-ui-probe/2026-11-27T12-25-32-133Z",
   "startedAt": "2026-11-27T12:25:32.135Z",
   "steps": [
@@ -292,7 +292,7 @@
           "width": 420,
           "height": 854
         },
-        "shell": "tangxingpeng@192 project %",
+        "shell": "<REDACTED_USER>@192 project %",
         "native": [
           {
             "action": "key",

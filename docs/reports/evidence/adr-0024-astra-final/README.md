@@ -8,7 +8,7 @@ Use a fresh scratch directory **outside the repositories**, the Opus evidence ch
 
 ```bash
 D=$(mktemp -d)
-W=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt
+W=<WORKSPACE_ROOT>/wt
 O=$W/core-adr-0024-sol-rev-01-opus-20261122
 S=$W/core-adr-0024-sol-01-02-remediation-20261122
 P=$W/core-adr-0024-r7r2-opus-final-20261121

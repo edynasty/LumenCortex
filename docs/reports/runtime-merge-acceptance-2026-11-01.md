@@ -16,7 +16,7 @@
 
 - `main..cog/r1a` = 82 个提交；`cog/r1a..rt` = 95 个（审查基线 `15f9039` 时 57；`5ccc350` 加 1 个测试提交；整改加 28 个非合并提交与 9 个 `--no-ff` 合并提交，见 §5）；`main..rt` = 177；`rt..main` = 1（`3e1c3cc` 合并提交本身，其两个父提交 `42ee234`、`c08f5c4` 都在 `cog/r1a` 中）。
 - `git merge-tree --write-tree main rt`：exit 0，合并树 = rt 树（`8c87f45` 时 `631d5a0`；`15f9039` 时 `f030136`）。因此 B1 本地合并在内容上等于把 `main` 换成 rt 树；**无冲突不等于安全**，安全性由 §2–§6 的行为盘点、独立审查和测试证明。
-- `git diff --shortstat main rt`（`8c87f45`）：508 文件，+136,936 / −1,256；整改本身（`5ccc350..8c87f45`）61 文件，+3,498 / −368。其中 175 个文件、+78,644 行是 `benchmarks/tb2/` 下的评测记录与原始公开数据（4.65 MB）；密钥模式扫描无命中；其中 7 个 Markdown 文件出现本机内网地址与自有域名（`192.168.65.x` Docker 网关、`ai.edynasty.asia` 网关、`edynasty.asia:38082` 镜像源）。`edynasty/LumenCortex` 是**公开仓库**：push 前由 Owner 决定是否保留这些记录（见 §9）。
+- `git diff --shortstat main rt`（`8c87f45`）：508 文件，+136,936 / −1,256；整改本身（`5ccc350..8c87f45`）61 文件，+3,498 / −368。其中 175 个文件、+78,644 行是 `benchmarks/tb2/` 下的评测记录与原始公开数据（4.65 MB）；密钥模式扫描无命中；其中 7 个 Markdown 文件出现本机内网地址与自有域名（`<REDACTED_PRIVATE_IP>` Docker 网关、`<REDACTED_ENDPOINT>` 网关、`<REDACTED_ENDPOINT>` 镜像源）。`edynasty/LumenCortex` 是**公开仓库**：push 前由 Owner 决定是否保留这些记录（见 §9）。
 
 ## 2. 本地合并会引入的行为
 

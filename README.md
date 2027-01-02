@@ -33,7 +33,7 @@ Snapshot: **2027-01-02**. LumenCortex is now a single unified monorepo containin
 | Host API / Daemon wire protocol | Host API `1.25` (`hostapi.APIVersion`) / Daemon wire `1.0` |
 | SQLite workspace schema | `0001`–`0056` (`0056_context_base_seq.sql`) |
 
-Releases (`v0.4.1`, `desktop/v0.4.1`) are immutable tags; `main` includes post-`0.4.1` commits (ADR-0030 verifiable delegation Slices A–E, Desktop Muse/Agents UI, and `ContextEpoch` migration `0056`). See [Validation](docs/validation.md) and [Standalone readiness](docs/standalone-readiness.md) for scoped verification evidence and platform gates.
+Releases (`v0.4.1`, `desktop/v0.4.1`) are immutable tags; `main` includes post-`0.4.1` commits (ADR-0030 verifiable delegation Slices A–E, Desktop Muse/Agents UI, and `ContextEpoch` migration `0056`). See [Validation](docs/operations/validation.md) and [Standalone readiness](docs/operations/standalone-readiness.md) for scoped verification evidence and platform gates.
 
 ## Runtime policy: Go only
 
@@ -88,7 +88,7 @@ Platform limits remain explicit: Linux real-adapter DAP and host/VM cgroup/UID B
 
 LumenCortex supports MCP servers, Skills, and a host-supplied Go Plugin API. The Plugin API is an extension interface, not a public plugin marketplace.
 
-In ACP, approved client MCP tools **add to** the global and trusted workspace `mcp.yaml` tools. Type `/` to browse enabled skills. Add `skills: {roots: ["~/.omp/agent/skills"]}` to the global configuration to include OMP skills read-only. `/<skill-id> [instructions]` asks the agent to read and apply one. See [ACP sessions](docs/agent-runtime.md).
+In ACP, approved client MCP tools **add to** the global and trusted workspace `mcp.yaml` tools. Type `/` to browse enabled skills. Add `skills: {roots: ["~/.omp/agent/skills"]}` to the global configuration to include OMP skills read-only. `/<skill-id> [instructions]` asks the agent to read and apply one. See [ACP sessions](docs/reference/agent-runtime.md).
 
 ## Build and try the Go CLI
 
@@ -110,11 +110,11 @@ go run ./cmd/lcx sessions
 go run ./cmd/lcx agent "inspect this repository and fix the failing tests"
 ```
 
-The Agent command requires a configured Go provider/model. Provider configuration is documented in [Go provider configuration](docs/go-provider.md). The CLI identifies its current command surface as a preview; Core `main` itself is not a new SemVer release.
+The Agent command requires a configured Go provider/model. Provider configuration is documented in [Go provider configuration](docs/reference/go-provider.md). The CLI identifies its current command surface as a preview; Core `main` itself is not a new SemVer release.
 
-Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Chat Completions, or `anthropic-messages` for Messages. Main runs send session affinity by default. Responses adds a cache key; Messages marks a five-minute prefix. Chat adds no extra body fields unless enabled. See [cache controls and a working configuration](docs/go-provider.md#prompt-caching-and-session-affinity) for overrides, including `promptCache: "off"`.
+Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Chat Completions, or `anthropic-messages` for Messages. Main runs send session affinity by default. Responses adds a cache key; Messages marks a five-minute prefix. Chat adds no extra body fields unless enabled. See [cache controls and a working configuration](docs/reference/go-provider.md#prompt-caching-and-session-affinity) for overrides, including `promptCache: "off"`.
 
-For Paseo, Zed or an ACP bridge, set the external agent command to `lcx` (or its absolute path) and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx -v` and `lcx --version` are single-line probes. `lcx version` shows full build details. None opens a workspace. `lcx provider check` validates the configured client without a model request.
+For Paseo, Zed or an ACP bridge, set the external agent command to `lcx` (or its absolute path) and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/reference/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx -v` and `lcx --version` are single-line probes. `lcx version` shows full build details. None opens a workspace. `lcx provider check` validates the configured client without a model request.
 
 **External agents.** In a trusted workspace, start a task with **LumenCortex**, **OMP**, **Antigravity**, **OpenCode** or a registered ACP v1 agent. The session keeps that engine. `lcx harness opencode --probe` reads available options without sending a prompt; substitute `omp`, `agy` or your own ID. Use `lcx harness omp --set ID=VALUE --context src -- "review this change"` and `lcx harness omp --session SESSION_ID -- "next question"`. Add `--worktree` at creation for an isolated checkout. Sign in with `omp login`, `agy acp --login` or `opencode auth login`. A bound `--probe --session SESSION_ID` is read-only: pass `--set` with the next message instead. Desktop reuses idle peers for up to five minutes. Closing a workspace requires confirmation while a live idle peer cannot resume or reload its conversation. After exit, continuation requires resume/load and successful restoration of the confirmed settings.
 
@@ -134,7 +134,7 @@ Run `lcx update --check [--json]` to compare without downloading binaries or wri
 
 If no matching asset exists, the default channel builds `LCX_SOURCE_DIR` or the current Core checkout. Only run this in a trusted repository. `lcx update --source [dir]` skips GitHub; add `--pull` for an explicit fast-forward-only pull. The staged binary must pass `--version` before replacing the executable. `--restart-daemon` restarts a running default profile; otherwise restart it manually and reconnect ACP clients. Update the Desktop app itself to replace its signed companion.
 
-ACP defaults to **full command access**. Set `LCX_ACP_DEFAULT_MODE=workspace` for direct workspace edits with interactive command approval, or `read-only` for exploration. Set [role chains](docs/go-provider.md#role-chains-and-fast-mode) in `lumencortex.yaml`. Use `/fast` to change service tier, `/debug` for trusted debugger access and `/review` to inspect uncommitted changes. Tool-capable vision models accept pasted images. Set `reasoning.persist: false` to stop saving visible thought summaries for history, and `LCX_ACP_THOUGHT_STREAM=0` to stop live thought delivery. History display text is never reused as model input. See the [YAML example](docs/configuration-example.md) for job leases, `/compact`, storage and titles. See [daily features](docs/agent-runtime.md#daily-features) for tool switches and [MCP](docs/plugins-mcp-templates.md) for remote servers.
+ACP defaults to **full command access**. Set `LCX_ACP_DEFAULT_MODE=workspace` for direct workspace edits with interactive command approval, or `read-only` for exploration. Set [role chains](docs/reference/go-provider.md#role-chains-and-fast-mode) in `lumencortex.yaml`. Use `/fast` to change service tier, `/debug` for trusted debugger access and `/review` to inspect uncommitted changes. Tool-capable vision models accept pasted images. Set `reasoning.persist: false` to stop saving visible thought summaries for history, and `LCX_ACP_THOUGHT_STREAM=0` to stop live thought delivery. History display text is never reused as model input. See the [YAML example](docs/configuration-example.md) for job leases, `/compact`, storage and titles. See [daily features](docs/reference/agent-runtime.md#daily-features) for tool switches and [MCP](docs/reference/plugins-mcp-templates.md) for remote servers.
 
 `agent` and `resume` enable Cognition by default, durably in the workspace database.
 On a fresh database, `LCX_COGNITION=0` keeps the non-cognitive tool catalog; on an
@@ -170,37 +170,16 @@ Node.js (22+) is used for the Desktop frontend and Mermaid diagram rendering, no
 
 ## Documentation
 
-Start with the [documentation index](docs/README.md).
+Start with the [Documentation Index](docs/README.md) ([中文](docs/README.zh-CN.md)) — organized into six engineering layers:
 
-- [Cognitive Core overview (English)](docs/cognitive-core/README.md) · [中文](docs/cognitive-core/README.zh-CN.md)
-- [Cognitive architecture (English)](docs/cognitive-core/architecture.md) · [中文](docs/cognitive-core/architecture.zh-CN.md)
-- [Capability matrix (English)](docs/cognitive-core/capabilities.md) · [中文](docs/cognitive-core/capabilities.zh-CN.md)
-- [Memory lifecycle (English)](docs/cognitive-core/memory-lifecycle.md) · [中文](docs/cognitive-core/memory-lifecycle.zh-CN.md)
-- [Cognitive roadmap (English)](docs/cognitive-core/roadmap.md) · [中文](docs/cognitive-core/roadmap.zh-CN.md)
-- [Agent Harness overview (English)](docs/harness/README.md) · [中文](docs/harness/README.zh-CN.md)
-- [Harness capabilities (English)](docs/harness/capabilities.md) · [中文](docs/harness/capabilities.zh-CN.md)
-- [Harness roadmap (English)](docs/harness/roadmap.md) · [中文](docs/harness/roadmap.zh-CN.md)
-
-- [System overview](docs/system-overview.md)
-- [Architecture diagrams](docs/architecture-diagrams.md)
-- [Agent execution flow](docs/execution-flow.md)
-- [Agent runtime](docs/agent-runtime.md)
-- [Hashline and AST editing](docs/reports/harness-evolution-editing-20261110.md)
-- [DAP debugger](docs/dap-debugger.md)
-- [Persistent Eval](docs/persistent-eval.md)
-- [Agent Hub](docs/agent-hub.md)
-- [Workflow Contract](docs/workflow-contract.md)
-- [Security and trust](docs/security-and-trust.md)
-- [Validation evidence](docs/validation.md)
-- [Standalone readiness and known gaps](docs/standalone-readiness.md)
-- [Go production runtime and migration history](docs/go-runtime-migration.md)
-- [Go provider configuration](docs/go-provider.md)
-- [Plugin and MCP templates](docs/plugins-mcp-templates.md)
-- [Architecture Decision Records](docs/adr/README.md) · [中文](docs/adr/README.zh-CN.md)
-- [Open Product Design Reasoning Corpus](docs/design-reasoning/README.md) · [中文](docs/design-reasoning/README.zh-CN.md)
-- [Sanitized Project Chat Archives](docs/chat-archives/README.md) · [中文](docs/chat-archives/README.zh-CN.md)
-- [Implementation principles](docs/implementation-principles.md) · [中文](docs/implementation-principles.zh-CN.md)
-- [Implementation and review reports](docs/reports/README.md) · [中文](docs/reports/README.zh-CN.md)
+| Layer | Directory | Key Entrypoints |
+|---|---|---|
+| **Architecture** | `docs/architecture/` | [System overview](docs/architecture/system-overview.md), [Architecture diagrams](docs/architecture/architecture-diagrams.md), [Execution flow](docs/architecture/execution-flow.md), [Implementation principles](docs/architecture/implementation-principles.md) |
+| **Reference** | `docs/reference/`, `docs/harness/`, `docs/cognitive-core/` | [Agent runtime](docs/reference/agent-runtime.md), [Data model](docs/reference/data-model.md), [Workflow Contract](docs/reference/workflow-contract.md), [Go provider](docs/reference/go-provider.md), [Security & trust](docs/reference/security-and-trust.md), [Host boundary](docs/reference/host-boundary.md), [Agent Harness](docs/harness/README.md), [Cognitive Core](docs/cognitive-core/README.md), [YAML example](docs/configuration-example.md) |
+| **Desktop** | `desktop/docs/` | [Desktop Documentation Index](desktop/docs/README.md), [Desktop README](desktop/README.md), [Desktop Architecture](desktop/docs/architecture.md), [Release Process](desktop/docs/release-process.md) |
+| **Operations & Evidence** | `docs/operations/`, `benchmarks/` | [Go runtime evidence](docs/operations/go-runtime-evidence.md), [Validation](docs/operations/validation.md), [Standalone readiness](docs/operations/standalone-readiness.md), [Documentation guide](docs/operations/documentation-guide.md), [Benchmarks](benchmarks/README.md) |
+| **Decisions & Reasoning** | `docs/adr/`, `docs/design-reasoning/` | [ADRs (`0001`–`0030`)](docs/adr/README.md), [Design Reasoning Corpus (`DR-0001`)](docs/design-reasoning/README.md) |
+| **Archive** | `docs/archive/`, `docs/reports/`, `docs/reviews/`, `docs/chat-archives/` | [Archive hub](docs/archive/README.md), [Reports](docs/reports/README.md), [Formal reviews](docs/reviews/README.md), [Sanitized chat archives](docs/chat-archives/README.md), [Evidence bundles](bench/evidence/README.md) |
 
 ## Current release boundaries
 

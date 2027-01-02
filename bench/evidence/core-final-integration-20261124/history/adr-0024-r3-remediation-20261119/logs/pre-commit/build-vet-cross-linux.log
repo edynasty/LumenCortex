@@ -23,7 +23,7 @@ PASS
     --- PASS: TestR301CreateWithoutNoReplacePublishIsRefusedClearly/invalid_argument (0.00s)
     --- PASS: TestR301CreateWithoutNoReplacePublishIsRefusedClearly/function_not_implemented (0.00s)
 PASS
-build ../lsp/testdata/fakeserver: chdir /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r3-20261119/internal/toolset: no such file or directory
+build ../lsp/testdata/fakeserver: chdir <WORKSPACE_ROOT>/wt/core-adr-0024-r3-20261119/internal/toolset: no such file or directory
 --- TMPDIR=/tmpfs (tmpfs)
 PASS
 --- PASS: TestR301CreateWithoutNoReplacePublishIsRefusedClearly (0.00s)
@@ -31,5 +31,5 @@ PASS
     --- PASS: TestR301CreateWithoutNoReplacePublishIsRefusedClearly/invalid_argument (0.00s)
     --- PASS: TestR301CreateWithoutNoReplacePublishIsRefusedClearly/function_not_implemented (0.00s)
 PASS
-build ../lsp/testdata/fakeserver: chdir /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r3-20261119/internal/toolset: no such file or directory
+build ../lsp/testdata/fakeserver: chdir <WORKSPACE_ROOT>/wt/core-adr-0024-r3-20261119/internal/toolset: no such file or directory
 docker exit=0

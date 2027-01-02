@@ -1,6 +1,6 @@
 start=2026-11-23T09:28:10Z
 cwd=/tmp/lc-sol-l1-red.4USJP4
-command=go test -overlay /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/editing-pre01-pre02-sol-l1-20261123/red-overlay.json -count=1 -v -run TestSolPREL1UnsupportedSwapRefused\|TestOpusPRE01HardLinkedUpdateRefusedBeforeAnyWrite ./internal/editing 
+command=go test -overlay <WORKSPACE_ROOT>/bench/evidence/editing-pre01-pre02-sol-l1-20261123/red-overlay.json -count=1 -v -run TestSolPREL1UnsupportedSwapRefused\|TestOpusPRE01HardLinkedUpdateRefusedBeforeAnyWrite ./internal/editing 
 === RUN   TestSolPREL1UnsupportedSwapRefused
     remediation_pre01_pre02_opus_unix_test.go:67: unsupported exchange entered the post-publication path
     remediation_pre01_pre02_opus_unix_test.go:78: expected clean unsupported refusal for f.txt: err=<nil> res={Files:[{Path:f.txt OldRev:cdsqba2x NewRev:q3s54cra Created:false Deleted:false Changed:true Published:true Verified:true RolledBack:false PublishState:published_verified Error: Landed:[]}] Diffs:[] Diagnostics:[] CommitState:committed} rec={Committed:true DirtyFailure:false State:committed Files:[{Path:f.txt AbsPath:/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestSolPREL1UnsupportedSwapRefused262344810/001/f.txt Staged:false Published:true Verified:true RolledBack:false Wrote:true PublishState:published_verified Created:false Deleted:false OldSHA256:sha256:10e0e0831571fc11891efdd6af0e54f9273fde8a6e98e1fe6cbf028285d62529 NewSHA256:sha256:7661bd09e013f1aa326243fd963c9b7d72c856733e1aef1f96bcbdb7be70ee0f Error:}]}

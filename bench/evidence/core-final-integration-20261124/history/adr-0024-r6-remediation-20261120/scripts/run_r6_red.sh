@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-export PATH="/Users/tangxingpeng/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+export PATH="<USER_HOME>/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
 
-EVID_DIR="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/evidence/adr-0024-r6-remediation-20261120"
+EVID_DIR="<WORKSPACE_ROOT>/bench/evidence/adr-0024-r6-remediation-20261120"
 PROBES_DIR="${EVID_DIR}/independent-r5-probes"
 LOG_DIR="${EVID_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 
-MAIN_WT="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core"
-R4_WT="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r4-20261120"
-R6_WT="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r6-20261120"
+MAIN_WT="<WORKSPACE_ROOT>"
+R4_WT="<WORKSPACE_ROOT>/wt/core-adr-0024-r4-20261120"
+R6_WT="<WORKSPACE_ROOT>/wt/core-adr-0024-r6-20261120"
 
 TMP_OV="$(mktemp -d "${TMPDIR:-/tmp}/lc-r6-red-ov.XXXXXX")"
 trap 'rm -rf "${TMP_OV}"' EXIT

@@ -1,5 +1,5 @@
 import pathlib,json,collections,hashlib,datetime as dt
-src=pathlib.Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs")
+src=pathlib.Path("<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs")
 dest=pathlib.Path(__file__).parent
 out={}
 for stem in ['224','234','282-runtime-retention-baseline','282-runtime-retention-loose-successor']:

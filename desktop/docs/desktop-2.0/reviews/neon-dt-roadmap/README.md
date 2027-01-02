@@ -10,7 +10,7 @@
 | 审核角色 | 独立首席产品架构师、桌面应用架构师、前端技术专家、交互设计专家 |
 | 审核模型 | Gemini 4 Neon（XHigh） |
 | 审核日期 | 2026-12-01（核对截止约 18:47 +08:00） |
-| Desktop 仓库 | `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Desktop` |
+| Desktop 仓库 | `<WORKSPACE_ROOT>/desktop` |
 | 待审分支 / Commit | `docs/desktop-2.0-dt-roadmap` @ `48a60a2a45b30bfca49863c0aa4f74dbc714eb8f` |
 | 待审 Tree | `3345de4079d583229ae7084336584ffac5d8d2e2` |
 | Desktop 生产基线 | `feat/desktop-2.0-host-baseline` @ `5721539c755472fe6af64b59bb743c345a40cc4e`（tree `cff03ffb6b4250b770c650a7572b9b1cba37fc40`） |

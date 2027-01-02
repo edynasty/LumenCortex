@@ -2,7 +2,7 @@
 
 > 审核者：`M2A3IndependentReview`（没有参与 A2-3 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a3`，分支 `review/desktop-2.0-m2-a3`，起始 `8e75bc1`（`feat/desktop-2.0-workbench` 的复制）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a3`，分支 `review/desktop-2.0-m2-a3`，起始 `8e75bc1`（`feat/desktop-2.0-workbench` 的复制）。
 > 四个修复提交排在本分支 HEAD 之前：`036093e`（闸门行的残留状态）、`9635123`（徽标关闭时的焦点）、`6a6570e`（记录更正）、`4a41108`（探针构建生成物的忽略规则）；随后是本报告所在的提交。
 
 ## 1. 范围

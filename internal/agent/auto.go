@@ -327,7 +327,7 @@ var continuationWords = map[string]bool{
 
 // HeuristicEffort is the deterministic fallback classifier. It returns low, medium or high (never
 // none or max) from signals in the new input, or the previous substantive request for a short
-// continuation. The rules are documented in docs/go-provider.md.
+// continuation. The rules are documented in docs/reference/go-provider.md.
 func HeuristicEffort(input, prevUser string) config.Effort {
 	text := strings.TrimSpace(input)
 	if text == "" || isContinuation(text) {

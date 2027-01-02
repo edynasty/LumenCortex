@@ -2,7 +2,7 @@
 
 > 审核者：`M2A1bReview`（没有参与 A2-1b 与 `M2A1-IR-O05` 的实现）。
 > 运行时报告的模型：`combo/deepseek-v4.1-flash`（会话记录头为 `local/combo/deepseek-v4.1-flash`；本次运行不接受图像输入，所有观感结论都是测量值）。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a1b`，分支 `review/desktop-2.0-m2-a1b`，起始 `cb753da`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a1b`，分支 `review/desktop-2.0-m2-a1b`，起始 `cb753da`。
 > 两个修复提交 `779e6e8fd1`（`M2A1b-IR-F01`）与 `63733c01fe`（`M2A1b-IR-F02`）排在本报告之前。
 
 ## 1. 范围

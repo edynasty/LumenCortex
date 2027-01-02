@@ -17,7 +17,7 @@
   transport.
 - pytorch-model-cli oracle re-run (`jobs/oracle-w13-pytorch-retry`): 0.0 again, and again the cause
   is the proxy, now in the solution step: `apt-get` got 502 from `deb.debian.org` via
-  `192.168.65.254:7897`, so `gcc: command not found`. A container probe right after (15 fetches of a
+  `<REDACTED_PRIVATE_IP>:7897`, so `gcc: command not found`. A container probe right after (15 fetches of a
   `.deb` via the proxy and 15 direct) returned 200 every time: the 502s come in bursts.
   Consequence for scoring: every non-solved trial is checked for `Bad Gateway` in its agent and
   verifier logs before it is classed `MODEL`.
@@ -27,7 +27,7 @@
   tune-mjcf all 1.0 (no `Bad Gateway`). pytorch-model-cli 0.0 for the third time, `Bad Gateway`
   in the solution's `apt-get` again.
 - Probe (pytorch-model-cli image, `apt-get install --download-only gcc`, ~80 packages): via the
-  proxy 1 package 502 (`192.168.65.254:7897`); direct, with no proxy variables, also 1 package 502
+  proxy 1 package 502 (`<REDACTED_PRIVATE_IP>:7897`); direct, with no proxy variables, also 1 package 502
   (`199.232.162.132:80`). The losses do not depend on the proxy: this host's path to
   `deb.debian.org` drops about one package in eighty under apt's load, and the oracle's `solve.sh`
   does not retry. Under the pre-registered rule pytorch-model-cli is **`ENV`, excluded from the

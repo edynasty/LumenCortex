@@ -8,7 +8,7 @@ triggered here. Raw rewards are exported as observed and are never rewritten.
 
 ```sh
 # regenerate this evidence directory (offline; reads existing job dirs only)
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex
+cd <WORKSPACE_ROOT>
 python3 bench/export_w13_evidence.py
 
 # explicit inputs / alternate job set

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-export PATH="/Users/tangxingpeng/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
-REPO="/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r4-20261120"
+export PATH="<USER_HOME>/.local/share/mise/installs/node/24/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+REPO="<WORKSPACE_ROOT>/wt/core-adr-0024-r4-20261120"
 cd "$REPO" || exit 1
 
 echo "commit=$(git rev-parse HEAD)"

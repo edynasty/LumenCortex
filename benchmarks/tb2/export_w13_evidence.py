@@ -1056,7 +1056,7 @@ def main(argv=None):
 
     commands = "\n".join([
         "# regenerate this evidence directory (offline; reads existing job dirs only)",
-        "cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex",
+        "cd <WORKSPACE_ROOT>",
         "python3 bench/export_w13_evidence.py",
         "",
         "# explicit inputs / alternate job set",

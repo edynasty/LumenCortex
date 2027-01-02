@@ -6,7 +6,7 @@
 
 - **Status**: Accepted / Implemented (v2.2; Core kernel vertical slices `Slice A`–`Slice E` are **Implemented** under SQLite Schema `0051`–`0055` and Host API `1.21`–`1.25`; Desktop UI is deferred to a separate slice)
 - **Date**: 2027-01-01
-- **Owners**: LumenCortex Owner (`tangxingpeng`) and Core maintainers
+- **Owners**: LumenCortex Owner and Core maintainers
 - **Verified Codebase Baseline**: `main @ 47c5579918fc5ccce6287f53865acfaf187d2e54` (SQLite Schema `0050`, Host API `1.20`)
 - **Amends (Incremental, Non-Superseding)**:
   - [ADR-0029: Managed Bot Homes, durable Goals and continuous execution](0029-managed-bots-and-continuous-goals.md) (plans Slices 5–6: isolated-index `SealCandidateTree` with OS-sandboxed `GuardChecks`/`AcceptanceChecks`, `bot_delegation_envelopes`, lean single-store `bot_roster_seats`, orthogonal `usage_known × effect_confirmed` accounting, and unified `ReduceGoal` state reduction)
@@ -1293,6 +1293,6 @@ Each slice must compile, boot, negotiate, upgrade and recover on the preceding s
 
 ## 7. Documentation boundaries
 
-[ADR-0029](0029-managed-bots-and-continuous-goals.md) · [ADR-0019](0019-execution-runtime.md) · [ADR](README.md) · [DR-0001](../design-reasoning/0001-bot-harness-swarm-continuum.md) · [L1–L3](../design-reasoning/README.md) · [Runtime](../agent-runtime.md) · [Data model](../data-model.md) · [`0001.forks.jsonl`](../design-reasoning/0001.forks.jsonl)
+[ADR-0029](0029-managed-bots-and-continuous-goals.md) · [ADR-0019](0019-execution-runtime.md) · [ADR](README.md) · [DR-0001](../design-reasoning/0001-bot-harness-swarm-continuum.md) · [L1–L3](../design-reasoning/README.md) · [Runtime](../reference/agent-runtime.md) · [Data model](../reference/data-model.md) · [`0001.forks.jsonl`](../design-reasoning/0001.forks.jsonl)
 
 Component documents now mark planned equations without replacing current behavior. Update `agent-runtime`, `data-model`, `host-boundary`, `validation`, `standalone-readiness`, frozen snapshots and Desktop baselines with each implementation slice. Corpus data evaluates design decisions; it never grants runtime authority.

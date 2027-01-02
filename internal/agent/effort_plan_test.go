@@ -159,7 +159,7 @@ func TestPlanEffortOutputAutoDecisionReplays(t *testing.T) {
 }
 
 // A model whose reasoning.efforts lists no level at or below the auto ceiling has no auto level to send, so
-// the request carries no reasoning parameter (rule effort.auto_unavailable, docs/go-provider.md). A legacy
+// the request carries no reasoning parameter (rule effort.auto_unavailable, docs/reference/go-provider.md). A legacy
 // budget model plans it as the request without thinking that it is: it is sent, and the run's budget still
 // reduces what it reserves and still refuses it when nothing is left.
 func TestPlanAutoEffortWithNoListedLevelUnderTheCeilingSendsNoReasoning(t *testing.T) {

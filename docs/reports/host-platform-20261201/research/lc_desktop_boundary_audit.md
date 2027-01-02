@@ -15,7 +15,7 @@
 
 **结论：稳定契约有真实必要性，现有 Wails 单一入口也是可利用的迁移接缝。当前 Desktop 不只是调用 Core：它持有 Engine 和 RunSupervisor、注入凭证解析器、管理交互式 PTY，并把若干 runtime 类型直接暴露给前端。必须分别解决“类型/行为兼容”和“进程/资源寿命”两件事。仅把现有 Go 调用套成 RPC，不会自动做到退出 Desktop 后 Agent 继续运行。**
 
-源码根：W/H 均位于 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-{workbench,harness}`。文中的 `H:path` / `W:path` 表示该精确基线内路径与关键符号。主审另核实 `runtime/workspace_file.go` 来自当前 Core main 原生读取，HEAD 为精确 RC3 且该文件无改动，因此其 host-read 实现已属于 RC3。其 `ReadWorkspaceFile` / `SessionReadWorkspaceFile` 与 Desktop 生产桥接是否接入是不同状态。
+源码根：W/H 均位于 `<WORKSPACE_ROOT>/wt/desktop-2.0-{workbench,harness}`。文中的 `H:path` / `W:path` 表示该精确基线内路径与关键符号。主审另核实 `runtime/workspace_file.go` 来自当前 Core main 原生读取，HEAD 为精确 RC3 且该文件无改动，因此其 host-read 实现已属于 RC3。其 `ReadWorkspaceFile` / `SessionReadWorkspaceFile` 与 Desktop 生产桥接是否接入是不同状态。
 
 ## 2. 当前进程和资源所有权
 

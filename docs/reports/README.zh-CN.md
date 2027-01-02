@@ -1,14 +1,14 @@
 # 实施与审查报告目录
 
-本目录保存各阶段实施、修复、审查和验收记录。中文文件是对应英文报告的中文摘要，方便快速了解目标、主要实现、结论和限制；**完整细节、原始日志、测试表格和逐项证据以英文原文为准**。
+- [文档总目录](../README.zh-CN.md) · [历史归档总览](../archive/README.zh-CN.md) · [English](README.md)
 
-报告记录的是特定日期和提交的历史事实，不能代替当前组件文档，也不能直接证明当前 main 仍保持当时状态。
+> **状态：历史归档（第 6 层）。** 本目录保存各阶段实施、修复、审查和验收记录。中文文件是对应英文报告的中文摘要；**完整细节、原始日志、测试表格和逐项证据以英文原文为准**。下文涉及的 **Cognitive Core v1.0** 与 **Host Platform（`lcx` Daemon、`Host API 1.25`）** 后续均已落地合入 `main`；当前行为请查阅 [Go 运行时证据索引](../operations/go-runtime-evidence.md)。
 
-## Host Platform 架构提案（2026-12-01）
+## Host Platform 架构提案（2026-12-01 · 历史设计包）
 
 - [稳定宿主契约 / 本地 Daemon / 插件演进统一决策包](host-platform-20261201/README.md)。
 - [24 项设计决策与 4 项 Owner 批量裁决](host-platform-20261201/DESIGN_DECISION_REGISTER.md) · [重算 Frontier](host-platform-20261201/DESIGN_FRONTIER.json)。
-- 本项是中文原始设计提案，附固定 revision 的源码研究；状态为设计完成、待 Owner 裁决、未实施，不替代已接受 ADR，也不重新打开 RC3 验收。
+- 本项为原始中文设计提案与固定 revision 的源码研究（后续已在 `main` 落地为 `lcx` Daemon 与 `hostapi v1.0–1.25`，此处原样归档留存）。
 
 ## Harness、执行平台和调试
 

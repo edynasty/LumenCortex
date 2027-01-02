@@ -6,7 +6,7 @@
 // Extended thinking is run memory (design §4.6): thinking and redacted_thinking blocks the model
 // returned travel back as an opaque protocol.Echo and are put on the wire again, byte for byte,
 // only for the assistant rows of the current turn the same model produced. They are never logged,
-// summarized or persisted; see docs/go-provider.md.
+// summarized or persisted; see docs/reference/go-provider.md.
 //
 // Mapping notes, kept honest to what the protocol carries:
 //   - max_tokens is required by the API, so the adapter always sends one: the request's MaxTokens,

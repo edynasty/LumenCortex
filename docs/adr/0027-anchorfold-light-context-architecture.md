@@ -5,7 +5,7 @@
 - **Owners:** Core maintainers
 - **Supersedes:** none; extends [ADR-0024](0024-candidate-context-projection-and-budget-guards.md) with the narrow repair exception below.
 - **Superseded by:** none
-- [中文](0027-anchorfold-light-context-architecture.zh-CN.md) · [Agent runtime](../agent-runtime.md)
+- [中文](0027-anchorfold-light-context-architecture.zh-CN.md) · [Agent runtime](../reference/agent-runtime.md)
 
 ## Context and decision
 

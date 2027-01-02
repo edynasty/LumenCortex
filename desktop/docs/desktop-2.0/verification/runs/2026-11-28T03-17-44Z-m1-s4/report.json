@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m1-s4",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m1-s4",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-17-44Z-m1-s4",
   "startedAt": "2026-11-28T03:17:44.817Z",
   "steps": [
@@ -1042,7 +1042,7 @@
     "coreModule": "github.com/edynasty/LumenCortex",
     "coreVersion": "(devel)",
     "coreLocal": true,
-    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreLocalPath": "<WORKSPACE_ROOT>/wt/core-req-02-host-file-read",
     "coreRuntimeVersion": "0.1.4-preview",
     "goVersion": "go1.26.5",
     "goos": "darwin",

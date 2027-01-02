@@ -147,4 +147,4 @@ No schema change. `Skill` gains `source`, `root`, `linked`, `realPath`, `readOnl
 
 ## Documentation impact
 
-`docs/security-and-trust.md` (project roots), `docs/architecture.md` (skills row).
+`docs/reference/security-and-trust.md` (project roots), `docs/architecture/architecture.md` (skills row).

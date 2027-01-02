@@ -4,7 +4,7 @@
 
 ## 裁决依据
 
-以 Phase 0 的[封板记录](astra-phase0-closeout.md)、架构图及 Astra / Opus / Carbon 裁决为基线，按 ADR-0019、ADR-0024、[上下文证据](../../context-evidence.zh-CN.md)及 Agent Hub 的公开语义核对实际调用链。复核对象为 `7ed19383`、`46822e73`、`02778aba`、`a73f3d60`，修复均为追加提交。没有改变完成门的授信规则，也没有将诊断图加入模型请求。
+以 Phase 0 的[封板记录](astra-phase0-closeout.md)、架构图及 Astra / Opus / Carbon 裁决为基线，按 ADR-0019、ADR-0024、[上下文证据](../../reference/context-evidence.zh-CN.md)及 Agent Hub 的公开语义核对实际调用链。复核对象为 `7ed19383`、`46822e73`、`02778aba`、`a73f3d60`，修复均为追加提交。没有改变完成门的授信规则，也没有将诊断图加入模型请求。
 
 ## 反例与修复
 

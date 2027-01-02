@@ -73,57 +73,57 @@ testing.runTests({0x102c997d4, 0x1f}, {0x102cb0a56, 0x27}, 0x7223d362a888, {0x10
 testing.(*M).Run(0x7223d3a2b180)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2443 +0x578
 github.com/edynasty/LumenCortex/runtime.TestMain(0x7223d3a2b180)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/testutil_test.go:76 +0x4e4
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/testutil_test.go:76 +0x4e4
 main.main()
 	_testmain.go:1750 +0x88
 
 goroutine 454771 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
 
 goroutine 455055 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7223d9a29a00)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
 
 goroutine 454637 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x7223d3c84200, {0x1037ec1c8, 0x7223d694eeb0})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 455150 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
 
 goroutine 454773 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d8b892c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454751 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff8ff0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 455041 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7223d8524a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
 
 goroutine 454756 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x7223d4bac900, {0x1037ec1c8, 0x7223d694e370})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 454815 [select, 2 minutes]:
 database/sql.(*DB).connectionOpener(0x7223d8a3b040, {0x1037ec1c8, 0x7223d635eb40})
@@ -133,15 +133,15 @@ created by database/sql.OpenDB in goroutine 454908
 
 goroutine 454762 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff90e0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 455152 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff9d10)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454747 [select, 2 minutes]:
 database/sql.(*DB).connectionOpener(0x7223d847a0d0, {0x1037ec1c8, 0x7223d75914f0})
@@ -151,27 +151,27 @@ created by database/sql.OpenDB in goroutine 454729
 
 goroutine 454764 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7223d9ff90e0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
 
 goroutine 454753 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7223d9ff8ff0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
 
 goroutine 454763 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff90e0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454816 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7223d601da00)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
 
 goroutine 599224 [select]:
 database/sql.(*DB).connectionOpener(0x7223da564820, {0x1037ec1c8, 0x7223d8616780})
@@ -181,57 +181,57 @@ created by database/sql.OpenDB in goroutine 599468
 
 goroutine 455151 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff9d10)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 455188 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x7223d426dc80, {0x1037ec1c8, 0x7223d897c140})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 454772 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d8b892c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454774 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7223d8b892c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
 
 goroutine 454750 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
 
 goroutine 455040 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d8524a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454748 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7223d9414dd0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
 
 goroutine 455076 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x7223da3de780, {0x1037ec1c8, 0x7223d4a4c190})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 455038 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
 
 goroutine 454736 [select, 2 minutes]:
 database/sql.(*DB).connectionOpener(0x7223d58dcea0, {0x1037ec1c8, 0x7223d8a7a140})
@@ -247,51 +247,51 @@ created by database/sql.OpenDB in goroutine 454918
 
 goroutine 454761 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:195 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/diagnostics.go:189 +0xf0
 
 goroutine 455039 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d8524a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454918
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454752 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7223d9ff8ff0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:900 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 454729
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:248 +0x360
 
 goroutine 454777 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x7223d45a8580, {0x1037ec1c8, 0x7223d8a7ab90})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 454908
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 455162 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7223d9cac1a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
 
 goroutine 455153 [select, 2 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7223d9ff9d10)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:874 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 455146
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/jobs/jobs.go:252 +0x41c
 
 goroutine 599468 [syscall]:
 github.com/mattn/go-sqlite3._Cfunc__sqlite3_exec_no_args(0x7821457100, 0x7821540260, 0x6, 0x7223d978e760, 0x7223d978e768, 0x7223d361a6c8)
 	_cgo_gotypes.go:334 +0x30
 github.com/mattn/go-sqlite3.(*SQLiteConn).execNoArgs.func1(...)
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:1001
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:1001
 github.com/mattn/go-sqlite3.(*SQLiteConn).execNoArgs(0x7223d961cc00, {0x102c67b42?, 0x102ca991f?})
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:1001 +0x124
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:1001 +0x124
 github.com/mattn/go-sqlite3.(*SQLiteConn).exec(0x7223d961cc00, {0x1037ebf28, 0x1038df3a0}, {0x102c67b42, 0x6}, {0x1038df3a0, 0x0, 0x0})
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:957 +0x8c
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:957 +0x8c
 github.com/mattn/go-sqlite3.(*SQLiteConn).ExecContext(0x7223dc5d4198?, {0x1037ebf28?, 0x1038df3a0?}, {0x102c67b42?, 0x0?}, {0x1038df3a0?, 0x7223dc5d41b8?, 0x1022929d4?})
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3_sql.go:32 +0x2c
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3_sql.go:32 +0x2c
 database/sql.ctxDriverExec({0x1037ebf28?, 0x1038df3a0?}, {0x151088190?, 0x7223d961cc00?}, {0x0?, 0x0?}, {0x102c67b42?, 0x1022944d8?}, {0x1038df3a0?, 0x102119764?, ...})
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/database/sql/ctxutil.go:31 +0xac
 database/sql.(*DB).execDC.func2()
@@ -303,25 +303,25 @@ database/sql.(*DB).execDC(0x7223d815aa40?, {0x1037ebf28, 0x1038df3a0}, 0x7223d96
 database/sql.(*Conn).ExecContext(0x7223d815aa40, {0x1037ebf28, 0x1038df3a0}, {0x102c67b42, 0x6}, {0x0, 0x0, 0x0})
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/database/sql/sql.go:2027 +0x88
 github.com/edynasty/LumenCortex/internal/migrate.runStep({0x1037ebf28, 0x1038df3a0}, 0x7223d815aa40, {0x7223d797ec00, 0x168}, {0x102c98d7e, 0x1a}, 0x16, {0x7223dc5d4b98, 0x1, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/migrate.go:494 +0x2e0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/migrate.go:494 +0x2e0
 github.com/edynasty/LumenCortex/internal/migrate.upgradeLocked({0x1037ebf28, 0x1038df3a0}, {0x7223d4eaf360, 0x99}, {0x7223db6a1cb0, 0x8a}, 0x7223d5756380, {0x7223dc5d4b98, 0x1, 0x1})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/migrate.go:406 +0x4e0
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/migrate.go:406 +0x4e0
 github.com/edynasty/LumenCortex/internal/migrate.Open({0x1037ebf28, 0x1038df3a0}, {0x7223db6a1cb0, 0x8a}, 0x7223d5756380, {0x7223dc5d4b98, 0x1, 0x1})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/workspace.go:88 +0x260
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/migrate/workspace.go:88 +0x260
 github.com/edynasty/LumenCortex/internal/session.openStore({0x1037ebf28, 0x1038df3a0}, {0x7223db6a1cb0, 0x8a}, {0x7223dc5d4b98, 0x1, 0x1})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/session/store.go:90 +0x78
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/session/store.go:90 +0x78
 github.com/edynasty/LumenCortex/internal/session.OpenBound({0x1037ebf28, 0x1038df3a0}, {0x7223db6a1cb0, 0x8a}, {{0x7223d956c420?, 0x102c83099?}, {0x102c70915?, 0x0?}})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/session/binding.go:67 +0x104
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/session/binding.go:67 +0x104
 github.com/edynasty/LumenCortex/runtime.OpenContext({0x1037ebf28, 0x1038df3a0}, {{0x7223d7868b00, 0xa6}, {0x0, 0x0}, {0x0, 0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/engine.go:301 +0x238
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/engine.go:301 +0x238
 github.com/edynasty/LumenCortex/runtime.Open(...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/engine.go:270
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/engine.go:270
 github.com/edynasty/LumenCortex/runtime.trustedProject(0x7223da572d88, {0x102d0d55a, 0xce}, 0x0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/approvals_test.go:35 +0x21c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/approvals_test.go:35 +0x21c
 github.com/edynasty/LumenCortex/runtime.newCognitionFixture(0x7223da572d88, 0x1)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/cognition_test.go:101 +0x48
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/cognition_test.go:101 +0x48
 github.com/edynasty/LumenCortex/runtime.TestExperienceOutcomeRemovedAfterTheApplicationIsNotACounterexample(0x7223da572d88)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/experience_outcome_attribution_review_test.go:100 +0x2c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/runtime/experience_outcome_attribution_review_test.go:100 +0x2c
 testing.tRunner(0x7223da572d88, 0x1037d6b88)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2036 +0xc4
 created by testing.(*T).Run in goroutine 1
@@ -335,8 +335,8 @@ created by database/sql.OpenDB in goroutine 455146
 
 goroutine 454737 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7223daa7d860)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 454629
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-dt04-cr19-worktree-cleanup-safety-20261203/internal/diag/diag.go:167 +0x418
 FAIL	github.com/edynasty/LumenCortex/runtime	600.426s
 FAIL

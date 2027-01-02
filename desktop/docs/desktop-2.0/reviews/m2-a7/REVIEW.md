@@ -2,7 +2,7 @@
 
 > 审核者：`M2A7Review`（没有参与 A2-7 与 `M2-L14`–`M2-L19` 的实现）。
 > 运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-a2-7`，分支 `review/desktop-2.0-a2-7`，起始 `9baa42c`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-a2-7`，分支 `review/desktop-2.0-a2-7`，起始 `9baa42c`。
 > 修复提交 `de49596`、`dc64ba2`、`5caba89`、`1b866ee`、`6199b5b`、`38f3b89`、`7b23937`（`M2A7-IR-F01`–`F07`）排在本报告之前；`F08` 只改文档，随本报告提交。
 
 ## 1. 范围

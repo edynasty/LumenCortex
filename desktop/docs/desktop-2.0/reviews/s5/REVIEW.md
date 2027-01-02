@@ -2,7 +2,7 @@
 
 > 审核者：`S5IndependentReview`（没有参与 S5 的实现，也没有参与 S4 审核的修复）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-s5`，分支 `review/desktop-2.0-s5`，起始 `f8db59f`（与实现分支 `feat/desktop-2.0-workbench` 的 HEAD 相同）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-s5`，分支 `review/desktop-2.0-s5`，起始 `f8db59f`（与实现分支 `feat/desktop-2.0-workbench` 的 HEAD 相同）。
 > 本报告所在的提交是本分支 HEAD；唯一的修复提交 `d3ec81e` 排在它之前。
 
 ## 1. 范围

@@ -2,7 +2,7 @@
 
 > 审核者：`D42cAgentsReview`（没有参与 D4-2c 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-2c-agents`，分支 `review/desktop-2.0-d4-2c-agents`，起始 `8fc3e33`（父 `2d87b36`）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-d4-2c-agents`，分支 `review/desktop-2.0-d4-2c-agents`，起始 `8fc3e33`（父 `2d87b36`）。
 > 修复提交 `813368a`（`F01`、`F02` 的第一版）、`af75632`（`F02` 改正后的触发条件）排在本报告之前；本报告与图版一起提交。
 
 ## 1. 范围

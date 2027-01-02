@@ -61,7 +61,7 @@ full SHA on line 1 of the newest `LumenCortex-Cognitive-Design-20261023/G_R1A_RE
 (`G-R1a=PASS @ <sha>`); a commit without such a line is not an LCpost build:
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex
+cd <WORKSPACE_ROOT>
 GATED=<full SHA from the G-R1a line>
 git -C LumenCortex-Core diff --quiet 16d94f0 "$GATED" -- . ':!docs' ':!benchmarks'   # code tree = 16d94f0
 git -C LumenCortex-Core worktree add --detach /tmp/lcx-post "$GATED"
@@ -105,7 +105,7 @@ Taken from `run_w13.sh` / Baseline B §5.0; `bench/run_controlled.sh` encodes th
   (`analyze_tb2.py` → `requestParams`), not assumed.
 * **Serving route.** Gateway records (`usage_logs`, account 42) show every `deepseek-v4.1-flash`
   request of W13 left the local sub2api as `/v1/chat/completions` → upstream `/v1/responses` on
-  `https://ai.edynasty.asia`; what serves it behind that host is not visible from here. The local
+  `https://<REDACTED_ENDPOINT>`; what serves it behind that host is not visible from here. The local
   bridge passes `temperature`/`top_p` through for non-GPT models
   (`apicompat/chatcompletions_to_responses.go:53-56`). The route is held fixed for all arms and
   disclosed; Q3 tests it.

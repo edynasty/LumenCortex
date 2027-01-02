@@ -314,4 +314,4 @@ launder sequence, spawn/wait, proposed and direct tasks through the real Engine)
 
 ## Documentation impact
 
-`docs/data-model.md` (SQLite persistence, schema version); the T1-S1 report.
+`docs/reference/data-model.md` (SQLite persistence, schema version); the T1-S1 report.

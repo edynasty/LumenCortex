@@ -2,7 +2,7 @@
 
 > 审核者：`D42aReview`（没有参与 D4-2a 的实现）。
 > 运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-2a`，分支 `review/desktop-2.0-d4-2a`，起始 `e30c4e7`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-d4-2a`，分支 `review/desktop-2.0-d4-2a`，起始 `e30c4e7`。
 > 修复提交 `7a22596`（`D42a-IR-F01`）、`46c9ef4`（`F02`）、`53b19f2`（`F03`）、`408a9f7`（`F04`）、`6fa94f1`（`F05`）、`bb94bb7`（`F06`）、`2409fab`（`F07`）、`06c9a3d`（`F08`）、`91d5841`（`F09`）、`09ab4cb`（`F10`，文档）与一个只加验证测试的提交 `bb5b856` 排在本报告之前；本报告与台账、ACCEPTANCE §2.4 一起提交。
 
 ## 1. 范围

@@ -1,8 +1,16 @@
-# Cognitive routing benchmarks
+# Benchmarks & Evaluation Harnesses
 
-This directory contains the labeled cognitive-routing fixture and captured external-model calibration artifacts.
+This directory contains versioned benchmark specifications, task manifests, preregistrations, and historical calibration artifacts.
 
-## Deterministic baseline
+## Directory Layout
+
+| Path | Scope |
+|---|---|
+| [`tb2/`](tb2/README.md) | Terminal-Bench 2.0 (TB2) controlled dual-baseline harness, preregistrations (`PREREGISTRATION_TB2*.md`), task subsets, Harbor scripts, and sanitized analysis notes |
+| `cognitive-routing.json` & `predictions/` | Historical M2-era labeled cognitive-routing calibration fixture (note: Jev/Laya Decision Layer and Category routing were removed in M2.3 per [ADR-0004](../docs/adr/0004-m23-model-runtime-decisions.md)) |
+| [`../bench/evidence/`](../bench/evidence/README.md) | Archived Core integration and independent-review verification evidence bundles (separate from benchmark definitions) |
+
+## Historical Cognitive-Routing Fixture (Archived M2 Calibration)
 
 The canonical fixture is `cognitive-routing.json`. It exercises Category, Think activation, reasoning effort, and retrieval direction through the production deterministic Router.
 

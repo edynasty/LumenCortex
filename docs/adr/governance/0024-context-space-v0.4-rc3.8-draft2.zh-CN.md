@@ -28,7 +28,7 @@
 - **单一事实源原则（Single Source of Truth）：** 本本地主文档统一承载 LumenCortex 上下文窗口预算、历史认知寻址、多轮独立反方审查台账（完整保留 `v0.1`–`v0.4-rc3.4` 全部历史审查发现）、确定性证伪实验矩阵以及下发给 Astra 的 `ADR-0024` 实施规格；严禁将规格层修订（`SPEC_RESOLVED`）冒充生产代码已实施（`IMPLEMENTATION_PENDING`），严禁宣称尚未编写的代码已通过生产测试。
 - **上游冻结基线关联：**
   - Cognitive Core v1.0 整合交付证据：`bench/evidence/cognitive-core-v1-integration-20261116/FINAL_DELIVERY.json`（`c73d17359f5d9dd16ef88b0de4525862593fddaa`）
-  - 历史 ICRA 交叉审查台账：[REPORT_AND_LEDGER.zh-CN.md](../../../bench/evidence/cognitive-core-icra-cross-review-20261115/REPORT_AND_LEDGER.zh-CN.md)
+  - 历史 ICRA 交叉审查台账：`bench/evidence/cognitive-core-icra-cross-review-20261115/REPORT_AND_LEDGER.zh-CN.md`（历史外部工作区归档）
   - 在线镜像报告：[LumenCortex Cognitive Core — Fable 最终交付独立盲审与交叉验证报告](https://docs.google.com/document/d/1MJh7b6b0PItl4CyK69AACoCiQSc5vDhBaScm8adYZfk/edit)
 - **版本演进记录（Changelog）：**
   - `v0.1 (2026-11-15)`：提出五段式上下文空间（Core / Reference / Hot / Temp / Reserve）初版构想，并对外部 JVM 内存管理类比方案给出初步纠偏。

@@ -2,7 +2,7 @@
   "dataset": "terminal-bench@2.0",
   "harbor_version": "0.25.0",
   "task_count": 89,
-  "downloaded_to": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/tb2/terminal-bench",
+  "downloaded_to": "<WORKSPACE_ROOT>/bench/tb2/terminal-bench",
   "notes": "Per-task resource declarations parsed from each task.toml. No task declares platform/architecture; docker images are alexgshaw/*:20251031 from Docker Hub.",
   "tasks": [
     {

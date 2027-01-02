@@ -1,6 +1,6 @@
 # Harbor + Terminal-Bench 2.0 — installation and validation
 
-Work dir: `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/`
+Work dir: `<WORKSPACE_ROOT>/bench/`
 Status: harness installed, dataset downloaded, oracle grading validated, container→host
 connectivity verified. **No real model calls were made** (oracle only).
 
@@ -24,7 +24,7 @@ All commands below were executed on this machine unless explicitly marked
 Harbor package root used for all source citations below:
 
 ```
-/Users/tangxingpeng/.local/share/uv/tools/harbor/lib/python3.12/site-packages/harbor/
+<USER_HOME>/.local/share/uv/tools/harbor/lib/python3.12/site-packages/harbor/
 ```
 
 (abbreviated `$HARBOR` in the citations).
@@ -67,7 +67,7 @@ ignored.
    ```
 
    Measured: `prove-plus-comm` (1.29 GB) **1m04s** via `docker.1ms.run` vs **>26min**
-   direct; the remaining six images 8–110 s each. Note `edynasty.asia:38082` (also in the
+   direct; the remaining six images 8–110 s each. Note `<REDACTED_ENDPOINT>` (also in the
    mirror list) answered the manifest but failed with `unknown blob` on every retry, so
    use `docker.1ms.run`.
    Harbor then finds the image locally and does not pull at all.
@@ -83,8 +83,8 @@ ignored.
 ## 3. Exact install and dataset commands
 
 ```sh
-mkdir -p /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench/jobs
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+mkdir -p <WORKSPACE_ROOT>/bench/jobs
+cd <WORKSPACE_ROOT>/bench
 
 # Harbor (uv tool, isolated venv, exposes harbor/hb/hr)
 uv tool install harbor --python 3.12
@@ -183,7 +183,7 @@ task's grading is wired correctly on this host.
 Command template (exact):
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+cd <WORKSPACE_ROOT>/bench
 env -u all_proxy -u ALL_PROXY harbor run \
   --path ./tb2/terminal-bench \
   -i '<task-name>' [-i '<task-name>' ...] \
@@ -610,12 +610,12 @@ Fixed inputs (same for both runs): `terminal-bench@2.0` subset, same `--model`, 
 build the flags with shell expansion:
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+cd <WORKSPACE_ROOT>/bench
 TASKS=$(sed 's/^/-i /' tb2-subset.txt | tr '\n' ' ')   # "-i a -i b …"
 ```
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+cd <WORKSPACE_ROOT>/bench
 
 # 1. Pre-pull every image through the fast mirror (see §2.3).
 #    Direct Docker Hub pulls take 6–26 min per image and blow the 600 s build timeout.

@@ -67,11 +67,11 @@ $ GOOS=windows GOARCH=amd64 go test -c -o /var/folders/cq/047kqj3x70bg9s6c6vpv4w
 exit=0
 
 total 101000
-drwx------@    6 tangxingpeng  staff       192 Nov 20 15:00 .
-drwx------@ 2229 tangxingpeng  staff     71328 Nov 20 15:00 ..
--rwxr-xr-x@    1 tangxingpeng  staff  20418560 Nov 20 15:00 agent.test.exe
--rwxr-xr-x@    1 tangxingpeng  staff   6094848 Nov 20 14:59 editing.test.exe
--rwxr-xr-x@    1 tangxingpeng  staff   8046080 Nov 20 15:00 session.test.exe
--rwxr-xr-x@    1 tangxingpeng  staff  17147392 Nov 20 15:00 toolset.test.exe
+drwx------@    6 <REDACTED_USER>  staff       192 Nov 20 15:00 .
+drwx------@ 2229 <REDACTED_USER>  staff     71328 Nov 20 15:00 ..
+-rwxr-xr-x@    1 <REDACTED_USER>  staff  20418560 Nov 20 15:00 agent.test.exe
+-rwxr-xr-x@    1 <REDACTED_USER>  staff   6094848 Nov 20 14:59 editing.test.exe
+-rwxr-xr-x@    1 <REDACTED_USER>  staff   8046080 Nov 20 15:00 session.test.exe
+-rwxr-xr-x@    1 <REDACTED_USER>  staff  17147392 Nov 20 15:00 toolset.test.exe
 
 overall_exit=0

@@ -1,7 +1,7 @@
 # DR-0001：从 Agent / Bot / Role 概念消歧到受托主体、有限工单与可验证合流架构
 
 - **日期**：2026-12-31
-- **推演参与方与语料来源**：产品架构设计者（`tangxingpeng`）、阶段一直觉推演会话，以及阶段二跨模型源码对抗复核（Opus / Astra / Carbon）；来源分类：`curated_session_and_codebase_audit`
+- **推演参与方与语料来源**：产品架构设计者（LumenCortex Owner）、阶段一直觉推演会话，以及阶段二跨模型源码对抗复核（Opus / Astra / Carbon）；来源分类：`curated_session_and_codebase_audit`
 - **核验代码基线**：`main @ 47c5579918fc5ccce6287f53865acfaf187d2e54`
 - **关联权威文档**：[ADR-0009](../adr/0009-agent-catalog-and-model-lists.zh-CN.md)、[ADR-0019](../adr/0019-execution-runtime.zh-CN.md)、[ADR-0027](../adr/0027-anchorfold-light-context-architecture.zh-CN.md)、[ADR-0029](../adr/0029-managed-bots-and-continuous-goals.zh-CN.md)、[ADR-0030](../adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)
 - **配套结构化分叉侧车**：[`0001.forks.jsonl`](0001.forks.jsonl)（`DR-0001-F1` 至 `DR-0001-F8`）
@@ -139,7 +139,7 @@
 
 ## 4. 架构收敛增量与权威文档映射（Architectural Delta & Canonical Mapping）
 
-遵循[文档编写和维护规范](../documentation-guide.zh-CN.md)“一个问题只保留一个权威说明”，本节仅给出经第 7 轮与红队实证压缩后的最小对象视图、现状边界及拟回写至权威 ADR 的修订清单；具体契约生效后以对应 ADR 与组件文档为准。
+遵循[文档编写和维护规范](../operations/documentation-guide.zh-CN.md)“一个问题只保留一个权威说明”，本节仅给出经第 7 轮与红队实证压缩后的最小对象视图、现状边界及拟回写至权威 ADR 的修订清单；具体契约生效后以对应 ADR 与组件文档为准。
 
 ### 4.1 压缩后的「2 配置 + 3 运行时对象」模型
 

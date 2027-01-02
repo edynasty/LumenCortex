@@ -10,4 +10,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/edynasty/LumenCortex => /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-rt
+replace github.com/edynasty/LumenCortex => <WORKSPACE_ROOT>/wt/core-rt

@@ -11,7 +11,7 @@ runs on record are the W13 batches of LC arm A+ (Core `4968ea8`), authorized by 
 `PREREGISTRATION_TB2_W13.md`.
 
 This directory is the versioned copy of the workspace evaluation directory
-`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench` (outside any Git repository). Paths inside the documents
+`<WORKSPACE_ROOT>/bench` (outside any Git repository). Paths inside the documents
 are written relative to that workspace (`bench/...`); the layout below matches it one to one. The scripts run
 from the workspace directory, because they need the raw jobs and binaries that are not committed. Change a file
 here first and copy it to the workspace; `shasum -a 256 -c MANIFEST.sha256` run in `bench/` shows whether the

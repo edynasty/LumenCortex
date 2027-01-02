@@ -1,4 +1,4 @@
-$ cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r6-20261120 && python3 /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r7r2-20261121/docs/reports/evidence/adr-0024-r7/review_probes.py r6 /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r7r2-20261121/docs/reports/evidence/adr-0024-r7/inputs
+$ cd <WORKSPACE_ROOT>/wt/core-adr-0024-r6-20261120 && python3 <WORKSPACE_ROOT>/wt/core-adr-0024-r7r2-20261121/docs/reports/evidence/adr-0024-r7/review_probes.py r6 <WORKSPACE_ROOT>/wt/core-adr-0024-r7r2-20261121/docs/reports/evidence/adr-0024-r7/inputs
 # script sha256 e7b8bc7c18dbe864ef17121ab79e306829fa9c090c96e601826a99b9c59a7748
 # go version go1.26.5 darwin/arm64; Darwin arm64
 mode r6 head 4aaf8e7168743d6c8ae8fa6fe87a350ca69f9af2

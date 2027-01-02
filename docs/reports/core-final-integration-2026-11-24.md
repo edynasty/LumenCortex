@@ -27,7 +27,7 @@ SOL-OV01-EVIDENCE-01 remains OPEN P3: Linux raw log did not record UID or actual
 
 ## Merged-SHA regression — FAILED, acceptance stopped
 
-Clean detached worktree `wt/core-final-merged-verification-20261124`, exact ef10ca7 SHA, macOS ARM64, Go 1.26.5, CGO_ENABLED=1, GOFLAGS empty, GOWORK=off; GOMODCACHE plain absolute `/Users/tangxingpeng/go/pkg/mod`.
+Clean detached worktree `wt/core-final-merged-verification-20261124`, exact ef10ca7 SHA, macOS ARM64, Go 1.26.5, CGO_ENABLED=1, GOFLAGS empty, GOWORK=off; GOMODCACHE plain absolute `<USER_HOME>/go/pkg/mod`.
 
 Run each once, sequentially; raw stdout/stderr, command, start/end UTC and exit in workspace `bench/evidence/core-final-integration-postmerge-20261124/`. Stop acceptance and cleanup at any failure. Commands: gofmt editing; go build ./...; go vet ./...; go test -count=1 -timeout=45m ./...; four-package Race; selected runtime Race `^(TestT3B_|TestT4_|TestT11_)`. Exact test names confirmed in current source.
 

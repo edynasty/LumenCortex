@@ -27,4 +27,4 @@ DAP 表达式可能执行目标程序代码，不能默认视为只读。查看�
 
 ## 报告的证据边界
 
-原报告记录了 P0 协议实验、真实 Adapter 和后续 Core/Desktop 阶段。它不等于所有平台和 Desktop 原生交互均已验收。请以当前 [DAP 文档](../dap-debugger.zh-CN.md) 和平台验证记录判断现状。
+原报告记录了 P0 协议实验、真实 Adapter 和后续 Core/Desktop 阶段。它不等于所有平台和 Desktop 原生交互均已验收。请以当前 [DAP 文档](../reference/dap-debugger.zh-CN.md) 和平台验证记录判断现状。

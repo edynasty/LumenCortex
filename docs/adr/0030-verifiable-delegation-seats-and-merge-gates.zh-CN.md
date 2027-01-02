@@ -6,7 +6,7 @@
 
 - **状态**：Accepted / Implemented（v2.2；Core 内核垂直切片 `Slice A`–`Slice E` 均已按 SQLite Schema `0051`–`0055` 与 Host API `1.21`–`1.25` **实现**；Desktop UI 延后至独立切片）
 - **日期**：2027-01-01
-- **负责人**：LumenCortex Owner（`tangxingpeng`）与 Core 维护者
+- **负责人**：LumenCortex Owner 与 Core 维护者
 - **核验代码基线**：`main @ 47c5579918fc5ccce6287f53865acfaf187d2e54`（SQLite Schema `0050`，Host API `1.20`）
 - **增量修订（Amends，不整体废止既有切片）**：
   - [ADR-0029：受管 Bot Home、持久化 Goal 与持续执行](0029-managed-bots-and-continuous-goals.zh-CN.md)（增量规划切片 5–6：隔离索引候选树 `SealCandidateTree` 与 OS 沙箱化 `GuardChecks`/`AcceptanceChecks` 工程验收、委托授权信封 `bot_delegation_envelopes`、精简单库 `bot_roster_seats`、正交 `usage_known × effect_confirmed` 账本与统一状态归约器 `ReduceGoal`）
@@ -1293,6 +1293,6 @@ HoldCAS  = HoldRead + CapReceiptsDurable + CapDispatchResolve
 
 ## 7. 同步边界
 
-[ADR-0029](0029-managed-bots-and-continuous-goals.zh-CN.md) · [ADR-0019](0019-execution-runtime.zh-CN.md) · [ADR](README.zh-CN.md) · [DR-0001](../design-reasoning/0001-bot-harness-swarm-continuum.zh-CN.md) · [L1–L3](../design-reasoning/README.zh-CN.md) · [Runtime](../agent-runtime.zh-CN.md) · [Data model](../data-model.zh-CN.md) · [`0001.forks.jsonl`](../design-reasoning/0001.forks.jsonl)
+[ADR-0029](0029-managed-bots-and-continuous-goals.zh-CN.md) · [ADR-0019](0019-execution-runtime.zh-CN.md) · [ADR](README.zh-CN.md) · [DR-0001](../design-reasoning/0001-bot-harness-swarm-continuum.zh-CN.md) · [L1–L3](../design-reasoning/README.zh-CN.md) · [Runtime](../reference/agent-runtime.zh-CN.md) · [Data model](../reference/data-model.zh-CN.md) · [`0001.forks.jsonl`](../design-reasoning/0001.forks.jsonl)
 
 组件文档现在仅标出计划公式，不改变当前实现说明。各切片随代码同步 `agent-runtime`、`data-model`、`host-boundary`、`validation`、`standalone-readiness`、冻结快照和 Desktop 基线。语料用于设计评测，不是运行时授权源。

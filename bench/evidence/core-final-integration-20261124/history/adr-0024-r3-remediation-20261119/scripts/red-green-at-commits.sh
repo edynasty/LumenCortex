@@ -2,7 +2,7 @@
 # Commit-stamped RED/GREEN for the R3 fixes: each new regression test runs against the parent commit's
 # production code (RED) and against its own fix commit (GREEN). Snapshots are `git archive` trees.
 set -u
-WT=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-r3-20261119
+WT=<WORKSPACE_ROOT>/wt/core-adr-0024-r3-20261119
 O=/tmp/lc-adr0024-r3/remed/rg
 rm -rf $O; mkdir -p $O
 full() { git -C "$WT" rev-parse --verify "$1^{commit}"; }

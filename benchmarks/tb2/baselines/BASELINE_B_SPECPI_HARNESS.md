@@ -19,7 +19,7 @@ restated unless it is needed to answer a harness-layer question.
 |---|---|
 | `SPR:` | `bench/public/raw/specpi-repo/<file>` — mirror of `TannerMidd/SpecPi@af36b0a1d48e7f706d40e30413e3150b067f45e6` (v0.37.1), hashes in `bench/public/raw/MANIFEST.csv` |
 | `SBR:` | `bench/baselines/raw/specpi/<file>` — files fetched for this audit (SpecPi files at the same commit; one OMP doc from `can1357/oh-my-pi@main`), hashes in `bench/baselines/raw/specpi/MANIFEST.csv` |
-| `HV:` | `/Users/tangxingpeng/.local/share/uv/tools/harbor/lib/python3.12/site-packages/harbor/` — Harbor **0.25.0**, the version this repo runs (`bench/HARBOR_SETUP.md:12-14`) |
+| `HV:` | `<USER_HOME>/.local/share/uv/tools/harbor/lib/python3.12/site-packages/harbor/` — Harbor **0.25.0**, the version this repo runs (`bench/HARBOR_SETUP.md:12-14`) |
 | `SITE:` | `https://tannermidd.github.io/SpecPi/evaluations/`, byte-identical to `SPR:site__evaluations__index.html` (same sha256, PB §1) |
 
 ### 0.2 The single most important structural fact

@@ -1,6 +1,6 @@
 # Agent Harness Capability Matrix
 
-**Historical overview:** Core main `883c63e` (2026-11-12), not an exact-candidate receipt. For current Go anchors see [Go runtime evidence](../go-runtime-evidence.md).
+**Historical overview:** Core main `883c63e` (2026-11-12), not an exact-candidate receipt. For current Go anchors see [Go runtime evidence](../operations/go-runtime-evidence.md).
 
 | Area | At `883c63e` | Evidence / implementation surface | Boundary |
 |---|---|---|---|
@@ -22,7 +22,7 @@
 | Browser / vision / computer use | External integration direction | MCP templates / host integrations | Not a native built-in Core runtime claim |
 | Retry / handoff / collaboration controls | Core Hub baseline | Hub APIs, leases, durable messages and handoff | Host/Desktop must use the authoritative Core APIs |
 | Native Wails UI for every capability | Separate Desktop surface | Desktop repository and release evidence | Core API availability does not prove UI availability |
-| Cognitive architecture | Historical context, Light and Governor foundations | [Cognitive Core](../cognitive-core/README.md) | See [current Go evidence](../go-runtime-evidence.md) for the distinction between read-only plans and host-selected lifecycle writes. |
+| Cognitive architecture | Historical context, Light and Governor foundations | [Cognitive Core](../cognitive-core/README.md) | See [current Go evidence](../operations/go-runtime-evidence.md) for the distinction between read-only plans and host-selected lifecycle writes. |
 
 ## Harness capability status versus Harness Evolution
 

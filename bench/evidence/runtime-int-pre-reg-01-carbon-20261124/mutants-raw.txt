@@ -1,6 +1,6 @@
 --- Existing & new mutant diffs ---
 === MUTANT DIFF: m1_false_success ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/engine.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/engine.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m1_false_success/engine.go	2026-11-24 09:47:30
 @@ -914,6 +914,12 @@
  		dirty = dirty || changed || p.wrote || p.published
@@ -25,7 +25,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	2.699s
 FAIL
 === MUTANT DIFF: m2_false_unknown_for_clean ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/execution.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/execution.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m2_false_unknown_for_clean/execution.go	2026-11-24 09:44:20
 @@ -834,7 +834,7 @@
  		// A file plan that refused before any destination write is a clean failure. A compare-and-swap
@@ -46,7 +46,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	1.130s
 FAIL
 === MUTANT DIFF: m3_false_failed_for_uncertain ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/execution.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/execution.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m3_false_failed_for_uncertain/execution.go	2026-11-24 09:44:20
 @@ -822,7 +822,7 @@
  	dirtyReceipt := receiptHasDirtyOrUncommittedPublish(receipt)
@@ -67,7 +67,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	0.860s
 FAIL
 === MUTANT DIFF: m4_false_watermark_advance ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/transcript.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/agent/transcript.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m4_false_watermark_advance/transcript.go	2026-11-24 09:44:20
 @@ -1062,7 +1062,8 @@
  					sm.lastMutationWasUnknown = false
@@ -89,7 +89,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	1.287s
 FAIL
 === MUTANT DIFF: m5_original_modified ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/publish_file.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/publish_file.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m5_original_modified/publish_file.go	2026-11-24 09:44:20
 @@ -374,6 +374,7 @@
  	}
@@ -109,7 +109,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	0.833s
 FAIL
 === MUTANT DIFF: m6a_incorrect_receipt_verified_and_rev ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/engine.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/editing/engine.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m6a_incorrect_receipt_verified_and_rev/engine.go	2026-11-24 09:47:30
 @@ -945,7 +945,7 @@
  
@@ -130,7 +130,7 @@ FAIL
 FAIL	github.com/edynasty/LumenCortex/runtime	1.334s
 FAIL
 === MUTANT DIFF: m6b_incorrect_resume_outcome ===
---- /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/session/executions.go	2026-11-24 09:38:24
+--- <WORKSPACE_ROOT>/wt/core-runtime-int-pre-reg-01-carbon-20261124/internal/session/executions.go	2026-11-24 09:38:24
 +++ /tmp/lc-int-pre-reg-01-mutants/m6b_incorrect_resume_outcome/executions.go	2026-11-24 09:47:30
 @@ -582,6 +582,9 @@
  		}

@@ -20,7 +20,7 @@
 观测到的执行环境：Harbor 0.25.0，Docker server 29.8.2，Compose v5.6.0，Docker Desktop 10 CPU / 约 3.83 GiB，macOS 27.0.1 arm64；两个原始批次均使用 `-n 1 -k 3 --timeout-multiplier 2` 与 `host.docker.internal:7897` HTTP(S) 代理。W13A/W13B 原始目录已冻结；复测使用独立 `tb2-w13r-*` job。
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+cd <WORKSPACE_ROOT>/bench
 env -u all_proxy -u ALL_PROXY harbor --version
 docker version --format '{{.Server.Version}}'
 docker compose version
@@ -91,7 +91,7 @@ W13B is frozen in `jobs/tb2-w13b/result.json`; final per-trial evidence is in `e
 | 检查 | 结果 | 证据 |
 |---|---|---|
 | Docker / Harbor | Docker server 29.8.2；Harbor 0.25.0；Compose v5.6.0 | 现场命令输出 |
-| Docker DNS | 临时 Debian 容器使用 `192.168.65.7`；容器 `getent` 可解析 `deb.debian.org`，但宿主机直接向 `192.168.65.7` 与 `114.114.114.114` 查询曾返回 `198.18.0.8`，而 `100.100.100.100` 返回 Fastly CNAME；DNS 路径存在分流差异，尚不足以证明单一根因 | `docker run ... cat /etc/resolv.conf; getent ahostsv4`；宿主机 `dig` 矩阵 |
+| Docker DNS | 临时 Debian 容器使用 `<REDACTED_PRIVATE_IP>`；容器 `getent` 可解析 `deb.debian.org`，但宿主机直接向 `<REDACTED_PRIVATE_IP>` 与 `114.114.114.114` 查询曾返回 `198.18.0.8`，而 `100.100.100.100` 返回 Fastly CNAME；DNS 路径存在分流差异，尚不足以证明单一根因 | `docker run ... cat /etc/resolv.conf; getent ahostsv4`；宿主机 `dig` 矩阵 |
 | Debian apt，容器直连 | 5/5 次 `apt-get update` 成功 | 临时 `debian:bookworm-slim` 容器探测；每次约 3–5 s |
 | Debian apt，经 `host.docker.internal:7897` | 5/5 次成功 | 同上，注入 HTTP(S)_PROXY；每次约 3–5 s |
 | 宿主机显式直连 | Debian、Aliyun、USTC、Ubuntu 官方、Ubuntu Aliyun、GitHub 各 1/1 HTTP 200；使用 `env -u ...` 与 `--noproxy '*'` | 持久证据 `evidence/harbor-remediation-20261027/network-direct-*.log` |
@@ -105,7 +105,7 @@ W13B is frozen in `jobs/tb2-w13b/result.json`; final per-trial evidence is in `e
 | 项目 | 原始/问题路径 | 已验证方案与差异 |
 |---|---|---|
 | TB2 amd64 镜像拉取 | Docker Hub 单镜像约 6m15s–26m，可能超过 Harbor 默认 600 s build timeout | 从 `docker.1ms.run` 拉取后按官方 tag retag；单镜像约 8–110 s，manifest digest 相同；W13B 使用本地缓存，未改变镜像内容 |
-| Docker 镜像备用源 | `edynasty.asia:38082` 曾出现 `unknown blob`；不能作为首选 | `docker.1ms.run`、`docker.1panel.dev` 对已核验镜像返回同 digest；仅保留为手工预拉取方案，不改 daemon 配置 |
+| Docker 镜像备用源 | `<REDACTED_ENDPOINT>` 曾出现 `unknown blob`；不能作为首选 | `docker.1ms.run`、`docker.1panel.dev` 对已核验镜像返回同 digest；仅保留为手工预拉取方案，不改 daemon 配置 |
 | Debian/Ubuntu 软件源 | 官方源在历史 burst 中出现 DNS/502，导致 Verifier 依赖未安装 | 官方、Aliyun、USTC 当前均 200，包元数据一致；不替换官方 task/Verifier 源，避免改变官方环境。复测沿官方源执行，若再失败按 INFRA 留证 |
 | Provider gateway | 502/503 burst 在 Core 两次 retry 内结束 run | 未改 Provider/Core；复测按预注册规则单独重跑。延长 Core 重试属于生产代码变更，留在 backlog，不在本批次实施 |
 
@@ -126,7 +126,7 @@ W13A 与 W13B 原始目录已冻结并完成 collector 导出：W13A 为 24/24 t
 复测命令保持官方 Harbor 原生路径；实际执行分为两个新 job，避免同一 trial 或结果跨 slot 复用：
 
 ```sh
-cd /Users/tangxingpeng/IdeaProjects/me/LumenCortex/bench
+cd <WORKSPACE_ROOT>/bench
 PYTHONPATH=$PWD/adapters env -u all_proxy -u ALL_PROXY harbor run \
   --path ./tb2/terminal-bench \
   -i configure-git-webserver -i extract-elf -i multi-source-data-merger \

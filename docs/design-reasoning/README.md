@@ -8,7 +8,7 @@ When language models train mainly on hindsight-polished specifications and finis
 
 This directory (`docs/design-reasoning/`) serves two long-term goals:
 
-1. **Causal architectural reasoning archive for LumenCortex**: complementing [Architecture Decision Records](../adr/README.md) and canonical component references (per the [Documentation guide](../documentation-guide.md)) by preserving the authentic path from product friction and competing hypotheses to codebase-verified conceptual compression.
+1. **Causal architectural reasoning archive for LumenCortex**: complementing [Architecture Decision Records](../adr/README.md) and canonical component references (per the [Documentation guide](../operations/documentation-guide.md)) by preserving the authentic path from product friction and competing hypotheses to codebase-verified conceptual compression.
 2. **Open Product Design Reasoning Movement for LLM Post-Training & Evaluation**: publishing bilingual, section-aligned design traces with **causal epistemic hygiene (no hindsight spoilers)**, **steelman rejected branches**, and **machine-verifiable code anchors** for future SFT, preference optimization (DPO), and verifiable-reward evaluation (RLVR & Design Revision Benchmarks).
 
 ---
@@ -39,7 +39,7 @@ Narrative documents follow six aligned sections with **1:1 section numbering and
 1. **Problem Genesis & Friction**: the concrete naming collision or workflow bottleneck that triggered the inquiry.
 2. **Phase I Dialectical Trace**: chronological turns recorded from each turn's contemporaneous epistemic state without hindsight spoiler tags.
 3. **Phase II Codebase & Invariant Secondary Falsification**: auditing the Phase I synthesis against an exact commit baseline, documenting how plausible abstractions collided with real state-machine invariants and were compressed.
-4. **Architectural Delta & Canonical Mapping**: honoring the [Documentation guide](../documentation-guide.md) ("One canonical document per question") by summarizing compressed primitives, **Implemented / Validated vs. Planned** status boundaries, and proposed ADR amendments rather than duplicating a parallel runtime specification.
+4. **Architectural Delta & Canonical Mapping**: honoring the [Documentation guide](../operations/documentation-guide.md) ("One canonical document per question") by summarizing compressed primitives, **Implemented / Validated vs. Planned** status boundaries, and proposed ADR amendments rather than duplicating a parallel runtime specification.
 5. **Decision Fork Ledger**: indexing all `fork_id` entries, falsifier types, steelman rejected branches, converged decisions, and `reconsider_when` conditions.
 6. **Known Limitations, Open Empirical Questions & Priorities**: separating source-verified facts from hypotheses awaiting empirical measurement.
 

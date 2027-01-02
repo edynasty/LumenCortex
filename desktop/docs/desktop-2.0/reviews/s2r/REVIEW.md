@@ -1,7 +1,7 @@
 # S2-R 设置重构 — 独立审核报告
 
 > 审核者：`S2RIndependentReview`（未参与 S2-R 实现）。运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-s2r`，分支 `review/desktop-2.0-s2r`，起始 `b45f6d1`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-s2r`，分支 `review/desktop-2.0-s2r`，起始 `b45f6d1`。
 > 本报告所在的提交是本分支 HEAD；下面的修复提交按顺序排在 `b45f6d1` 之后。
 
 ## 1. 范围

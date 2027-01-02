@@ -1,6 +1,6 @@
 # Agent Harness 能力清单
 
-**历史概览：Core main `c74ed36`（2026-11-12）。** 不是新候选的验收回执。当前代码位置见 [Go 运行时证据索引](../go-runtime-evidence.md)。
+**历史概览：Core main `c74ed36`（2026-11-12）。** 不是新候选的验收回执。当前代码位置见 [Go 运行时证据索引](../operations/go-runtime-evidence.md)。
 
 | 能力 | `c74ed36` 时的状态 | 代码位置/依据 | 限制 |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | 多语言 AST 编辑 | 未实现为 Go 生产能力 | 仅有历史 Node/研究参考 | 有对应 LSP 能力时优先使用 LSP |
 | Browser / 视觉 / 电脑操作 | 外部集成方向 | MCP 模板和 Host 集成 | 不是 Core 内置运行时 |
 | Desktop 原生界面 | 独立产品范围 | Desktop 仓库和发布证据 | Core API 存在不代表 Desktop 已接入 |
-| 认知架构 | 历史快照中的 Context、Light 与 Governor 基础 | [Cognitive Core](../cognitive-core/README.zh-CN.md) | 只读规划与宿主另行提交的生命周期写入不同，见[当前 Go 依据](../go-runtime-evidence.md)。 |
+| 认知架构 | 历史快照中的 Context、Light 与 Governor 基础 | [Cognitive Core](../cognitive-core/README.zh-CN.md) | 只读规划与宿主另行提交的生命周期写入不同，见[当前 Go 依据](../operations/go-runtime-evidence.md)。 |
 
 ## 如何判断 Harness Evolution 状态
 

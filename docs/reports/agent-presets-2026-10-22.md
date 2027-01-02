@@ -100,7 +100,7 @@ change.
 
 ## Changes and affected files
 
-Core (`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core`):
+Core (`<WORKSPACE_ROOT>`):
 
 - `config/presets.go` (new) — `AgentPreset`, `AgentPresets()`.
 - `config/presets/*.md` (new) — `reviewer.md`, `security-reviewer.md`, `sonic.md`,
@@ -116,7 +116,7 @@ Core (`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core`):
 - `docs/adr/0009-agent-catalog-and-model-lists.md` — A4 phase.
 - `docs/agent-runtime.md` — built-in child prompts and presets.
 
-Desktop (`/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Desktop`):
+Desktop (`<WORKSPACE_ROOT>/desktop`):
 
 - `internal/backend/agents.go` — `AgentEntry.Origin`/`OMPRole`, `Runtime.AgentPresets`.
 - `internal/backend/agents_test.go` — preset definitions + OMP roles, and the no-OMP case.

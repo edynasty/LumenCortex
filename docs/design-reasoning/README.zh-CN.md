@@ -8,7 +8,7 @@
 
 本目录（`docs/design-reasoning/`）服务于两项长期目标：
 
-1. **LumenCortex 架构演进的因果推理档案**：与只记录最终生效契约的 [ADR](../adr/README.zh-CN.md) 及[权威组件文档](../documentation-guide.zh-CN.md)互补，完整保留重大产品与系统设计从直觉摩擦、竞争方案交锋、源码反证到概念压缩的真实轨迹。
+1. **LumenCortex 架构演进的因果推理档案**：与只记录最终生效契约的 [ADR](../adr/README.zh-CN.md) 及[权威组件文档](../operations/documentation-guide.zh-CN.md)互补，完整保留重大产品与系统设计从直觉摩擦、竞争方案交锋、源码反证到概念压缩的真实轨迹。
 2. **面向 LLM 后训练与评测的开放产品设计推理语料（Open Design Reasoning Movement）**：提供兼具**时间因果洁净度（无事后剧透）**、**钢人负样本（Plausible Rejected Branches）**与**可机检源码锚点（Verifiable Code Anchors）**的双语对齐语料，用于设计 SFT、偏好对齐（DPO）与可验证奖励强化学习 / 评测（RLVR & Design Revision Benchmark）。
 
 ---
@@ -39,7 +39,7 @@
 1. **问题起源与直觉摩擦（Problem Genesis & Friction）**：记录触发推演的真实痛点或命名重叠现场。
 2. **第一阶段推演轨迹（Phase I Dialectical Trace）**：按真实轮次记录各阶段的上下文、竞争直觉与阶段性收敛，**在早期轮次正文中不加事后剧透标签**。
 3. **第二阶段源码与状态机二次证伪（Phase II Codebase & Invariant Audit）**：对照精确提交基线核验第一阶段结论，如实记录哪些“表面自洽的设计”撞上了源码不变量并被二次推翻重构。
-4. **架构收敛增量与权威文档映射（Architectural Delta & Canonical Mapping）**：遵循[文档编写规范](../documentation-guide.zh-CN.md)“一个问题只保留一个权威说明”，仅汇总概念压缩结论、**已实现 vs. 计划中**状态边界及拟提交给权威 ADR 的修订条目，**不在本目录维护平行的第二份运行时规格书**。
+4. **架构收敛增量与权威文档映射（Architectural Delta & Canonical Mapping）**：遵循[文档编写规范](../operations/documentation-guide.zh-CN.md)“一个问题只保留一个权威说明”，仅汇总概念压缩结论、**已实现 vs. 计划中**状态边界及拟提交给权威 ADR 的修订条目，**不在本目录维护平行的第二份运行时规格书**。
 5. **决策分叉总表（Decision Fork Ledger）**：索引全部 `fork_id`、证伪源类型、被拒钢人方案、收敛结论与 `reconsider_when`。
 6. **已知限制、待实测假设与落地优先级（Known Limitations & Priorities）**：区分已核实的源码事实与待基准测试验证的工程假设。
 

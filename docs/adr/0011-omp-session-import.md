@@ -178,4 +178,4 @@ runs (`docs/reports/omp-session-import-2026-10-22.md`).
 
 ## Documentation impact
 
-`docs/data-model.md` (origins, metadata key), this ADR, the report, the ADR index.
+`docs/reference/data-model.md` (origins, metadata key), this ADR, the report, the ADR index.

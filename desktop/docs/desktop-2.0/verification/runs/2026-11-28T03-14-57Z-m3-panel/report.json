@@ -1,6 +1,6 @@
 {
-  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m3-panel",
-  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "scenario": "<WORKSPACE_ROOT>/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m3-panel",
+  "bundle": "<WORKSPACE_ROOT>/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
   "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-14-57Z-m3-panel",
   "startedAt": "2026-11-28T03:14:57.520Z",
   "steps": [
@@ -292,7 +292,7 @@
           "width": 420,
           "height": 854
         },
-        "shell": "tangxingpeng@tangxingpengdeMacBook-Pro project %",
+        "shell": "<REDACTED_USER>@<LOCAL_HOST> project %",
         "native": [
           {
             "action": "key",
@@ -561,7 +561,7 @@
     "coreModule": "github.com/edynasty/LumenCortex",
     "coreVersion": "(devel)",
     "coreLocal": true,
-    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreLocalPath": "<WORKSPACE_ROOT>/wt/core-req-02-host-file-read",
     "coreRuntimeVersion": "0.1.4-preview",
     "goVersion": "go1.26.5",
     "goos": "darwin",

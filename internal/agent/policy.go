@@ -1229,7 +1229,7 @@ func ReplayDecision(d Decision) error {
 			return err
 		}
 		// The classifier's input text is not persisted, so replay checks the decision's invariants
-		// instead of recomputing the classification (see docs/go-provider.md).
+		// instead of recomputing the classification (see docs/reference/go-provider.md).
 		if in.Source != AutoSourceJudge && in.Source != AutoSourceHeuristic {
 			return fmt.Errorf("%s: source %q", d.Rule, in.Source)
 		}

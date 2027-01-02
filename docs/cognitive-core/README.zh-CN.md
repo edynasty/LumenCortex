@@ -1,6 +1,8 @@
 # Cognitive Core（认知核心）
 
-**Cognitive Core v1.0 整合，2026-11-16。**受保护 main `00344b5`，指定输入 `8c30f75`，独立分支 `integ/cognitive-core-v1-20261116`。未合并、未发布。[整合报告](../reports/FINAL_COGNITIVE_CORE_V1_REPORT.zh-CN.md)绑定工程结果与精确提交。[English](README.md)。
+> **当前 `main` 状态（`2027-01-02`）：** Cognitive Core v1.0（`0014`–`0017`+）已与 Context Space（ADR-0024）及 ADR-0030 一并**合入 `main`**（`0.4.1-preview`、`Host API 1.25`、SQLite Schema `0001`–`0056`）；长期自主学习迁移收益仍为 `causal_benefit_unmeasured`。下文保留 `2026-11-16` 整合时的历史记录；当前源码与测试锚点见 [Go 运行时证据索引](../operations/go-runtime-evidence.md)。[English](README.md)。
+
+**历史 v1.0 整合快照（2026-11-16）：** 受保护 main `00344b5`，指定输入 `8c30f75`，独立分支 `integ/cognitive-core-v1-20261116`。[整合报告](../reports/FINAL_COGNITIVE_CORE_V1_REPORT.zh-CN.md)绑定当时工程结果与精确提交。
 
 **审查关闭：**已包含 Astra 完成候选、Fable FFR-001–017、Carbon ICRA-001–004、Opus ICRA-V-001–003/V-T1。独立认可来自后续审查者及独立架构审查，不由本轮整合者自签。[Finding Ledger](finding-ledger.md)逐项记录范围和接受限制，不回写历史报告。
 

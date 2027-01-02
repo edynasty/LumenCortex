@@ -91,4 +91,4 @@ No schema migration. Configuration files without `concurrency` keep working with
 
 ## Documentation impact
 
-`docs/lumencortex.schema.json`, `docs/go-provider.md` (run ownership, configuration), ADR-0006 amendment, Desktop Settings report.
+`docs/lumencortex.schema.json`, `docs/reference/go-provider.md` (run ownership, configuration), ADR-0006 amendment, Desktop Settings report.

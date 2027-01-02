@@ -4,7 +4,7 @@
   "owner_agents_md_protection": {
     "repo_path": "LumenCortex-Core/AGENTS.md",
     "sha256": "84bb06cd73eb37997966e2d2e3cb8e8b181b27f97ff367d209f327bee818d1a0",
-    "private_backup_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/archives/owner-backups-20261124/LumenCortex-Core.AGENTS.md",
+    "private_backup_path": "<WORKSPACE_ROOT>/archives/owner-backups-20261124/LumenCortex-Core.AGENTS.md",
     "private_backup_verified": true,
     "git_status": " M AGENTS.md"
   },
@@ -29,7 +29,7 @@
   },
   "current_housekeeping_deletions": [
     {
-      "worktree_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-editing-pre01-pre02-opus-20261123",
+      "worktree_path": "<WORKSPACE_ROOT>/wt/core-editing-pre01-pre02-opus-20261123",
       "branch": "fix/editing-pre01-pre02-opus-remediation-20261123",
       "head_sha": "71cce56acb06b457dad2a4fec3a2c3db56537fd6",
       "remote_deleted": true,
@@ -44,7 +44,7 @@
       "removal_method": "git worktree remove + git branch -d + git push origin --delete (no force)"
     },
     {
-      "worktree_path": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-final-merged-verification-20261124",
+      "worktree_path": "<WORKSPACE_ROOT>/wt/core-final-merged-verification-20261124",
       "branch": "(detached)",
       "head_sha": "ef10ca7c8e8031e75fdf27f449924b8254f0e2bb",
       "remote_deleted": false,
@@ -185,7 +185,7 @@
     }
   ],
   "retained_items": {
-    "main_checkout": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Core (main, Owner M AGENTS.md + 12 intact local ignored files + .lumencortex/logs)",
+    "main_checkout": "<WORKSPACE_ROOT> (main, Owner M AGENTS.md + 12 intact local ignored files + .lumencortex/logs)",
     "tags_preserved": [
       "v0.1.0",
       "v0.1.1",

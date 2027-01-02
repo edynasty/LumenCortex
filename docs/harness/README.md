@@ -1,6 +1,6 @@
 # Agent Harness
 
-**Status snapshot: Core main 883c63e, 2026-11-12.** This guide distinguishes the current Go Core main from unmerged Harness Evolution candidates and Desktop release status.
+> **Current baseline (`2027-01-02`):** Go Core `0.4.1-preview` on `main` (`Host API 1.25`, SQLite schema `0001`–`0056`, including ADR-0030 verifiable delegation & merge gates). The `capabilities.md` and `roadmap.md` documents in this directory retain their `2026-11-12` Harness snapshot; trace live runtime behavior via [Go runtime evidence](../operations/go-runtime-evidence.md).
 
 LumenCortex is a cognitive coding-agent system with its own harness. The harness owns execution, tools, editing, debugging, process lifecycle, collaboration, permissions, persistence and delivery boundaries. Cognitive architecture supplies grounded context and knowledge; it does not replace the Agent runtime.
 
@@ -8,13 +8,13 @@ LumenCortex is a cognitive coding-agent system with its own harness. The harness
 
 - [Harness capabilities](capabilities.md) — current main capabilities and limits.
 - [Harness roadmap](roadmap.md) — capability direction and dependency order.
-- [Agent runtime](../agent-runtime.md)
-- [Agent Hub](../agent-hub.md)
-- [Agent debugger](../agent-debugger.md)
-- [DAP program debugger](../dap-debugger.md)
-- [Persistent Eval](../persistent-eval.md)
+- [Agent runtime](../reference/agent-runtime.md)
+- [Agent Hub](../reference/agent-hub.md)
+- [Agent debugger](../reference/agent-debugger.md)
+- [DAP program debugger](../reference/dap-debugger.md)
+- [Persistent Eval](../reference/persistent-eval.md)
 - [Editing evolution](../reports/harness-evolution-editing-20261110.md)
-- [Security and trust](../security-and-trust.md)
+- [Security and trust](../reference/security-and-trust.md)
 
 ## Current Core main capabilities
 

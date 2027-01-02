@@ -2,7 +2,7 @@
 
 > 审核者：`D41Review`（没有参与 D4-1 与 `M4-L01`–`M4-L03` 的实现）。
 > 运行时报告的模型：`local-anthropic/combo/claude-opus-5-5`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-1`，分支 `review/desktop-2.0-d4-1`，起始 `c10e2d8`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-d4-1`，分支 `review/desktop-2.0-d4-1`，起始 `c10e2d8`。
 > 修复提交 `c20a251`（`D41-IR-F01`）、`8a1eb25`（`F02`）、`14591be`（`F03`）排在本报告之前；本报告与归档运行、台账、ACCEPTANCE §1.6 一起提交。
 
 ## 1. 范围

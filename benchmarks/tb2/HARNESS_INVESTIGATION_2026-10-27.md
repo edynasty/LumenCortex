@@ -31,7 +31,7 @@
 | `bench/jobs/tb2-w13r-20261027*` | W13 INFRA 重跑（仅用于协议统计的分母） |
 | `bench/jobs/metering/proxy.jsonl` + `bodies/` | 每个请求的请求体和完整 SSE 响应流；arm A+ 共 1,074 个 200 响应流（a/b 作业 864 个） |
 | `~/IdeaProjects/learn/sub2api@45df23af2` | 本地网关源码；运行镜像 `sub2api-local:0.2.19-oauth-banner-v68`（`sha256:2f6af2f72454`） |
-| sub2api `usage_logs`（只读查询） | 账号 42 的 `deepseek-v4.1-flash` 请求：入口 `/v1/chat/completions`，上游 `/v1/responses`，base URL `https://ai.edynasty.asia` |
+| sub2api `usage_logs`（只读查询） | 账号 42 的 `deepseek-v4.1-flash` 请求：入口 `/v1/chat/completions`，上游 `/v1/responses`，base URL `https://<REDACTED_ENDPOINT>` |
 | `bench/analysis/analyze_tb2.py`、`echo_check.py` | 离线统计脚本，可复现本文所有计数 |
 
 W13 a+b 汇总（`python3 bench/analysis/analyze_tb2.py --arm A+ bench/jobs/tb2-w13a bench/jobs/tb2-w13b`）：
@@ -73,7 +73,7 @@ LOOP-001 修复只会让这 5 个 run 以 `interrupted/output_limit` 结束，�
    路由（网关）是否参与，要等方案 §7 的诊断。
 2. sub2api 的 `synthesizeChatReasoningFallbackMessage`（`backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go:1945`）
    在一个流只有 reasoning、没有正文也没有工具调用时，把 reasoning 全文复制为可见正文。观察到的
-   `content == reasoning_content` 正是这一行为的输出。本地网关之后还有 `ai.edynasty.asia` 一跳，具体哪一跳执行了
+   `content == reasoning_content` 正是这一行为的输出。本地网关之后还有 `<REDACTED_ENDPOINT>` 一跳，具体哪一跳执行了
    fallback 从客户端无法观测 `[INFERENCE: 本地 sub2api 的 Chat Completions→Responses 桥是最可能的位置]`。
 3. LC 收到的是一个合法的、无工具调用的 `stop` 回复，按现有语义把它作为最终答案。要拒绝它只能依据文本内容
    判断，这属于针对某个网关的启发式规则，所以不改（PROVIDER-003，P3）。
@@ -108,8 +108,8 @@ Anthropic 适配器存在同类缺陷（没有 `message_stop` 的流也会返回
 | 提交 | 改动 | 原因 |
 |---|---|---|
 | `da9c5bd` fix(provider) | `provider/openai/wire.go`：解析流内 `error` 事件（`streamError`），记录首个非空 `finish_reason`；`provider/openai/client.go`：流在既无 `finish_reason` 也无 `[DONE]` 时结束 → `errStreamCut`；`provider/anthropic/client.go`、`wire.go`：没有 `message_stop` → `errStreamCut`；`protocol.FinishLength` 常量；`factory_test.go` 的流式测试服务改为返回 SSE | §3 |
-| `ff19b89` fix(agent) | `internal/agent/loop.go`：无工具调用且 `FinishReason == protocol.FinishLength` 时，以 `interrupted` / `output_limit` 结束（交互式会话也一样），回复仍保存在 transcript 中；`types.go` 新增 `KindOutputLimit`；`docs/agent-runtime.md` 补充退出表和流完整性规则 | §1 |
-| `50aa96d` fix(agent) | `internal/agent/loop.go`：`length` 结束且带工具调用时，最后一个调用如果没有参数（`{}`），返回工具错误而不执行；`exit_test.go` 三组边界；`docs/agent-runtime.md` | §9.1（2026-10-28 合入前审查发现）；规则已被 `ecd6a92` 取代（§10） |
+| `ff19b89` fix(agent) | `internal/agent/loop.go`：无工具调用且 `FinishReason == protocol.FinishLength` 时，以 `interrupted` / `output_limit` 结束（交互式会话也一样），回复仍保存在 transcript 中；`types.go` 新增 `KindOutputLimit`；`docs/reference/agent-runtime.md` 补充退出表和流完整性规则 | §1 |
+| `50aa96d` fix(agent) | `internal/agent/loop.go`：`length` 结束且带工具调用时，最后一个调用如果没有参数（`{}`），返回工具错误而不执行；`exit_test.go` 三组边界；`docs/reference/agent-runtime.md` | §9.1（2026-10-28 合入前审查发现）；规则已被 `ecd6a92` 取代（§10） |
 | `f4a2c58` fix(provider) | `provider/openai/wire.go`：`finish_reason` 为 `insufficient_system_resource` 或 `aborted`（DeepSeek 文档：生成被中断）时，流式和非流式都按 availability 错误处理 | §10 R1 |
 | `ecd6a92` fix(agent) | `internal/agent/loop.go`：`length` 结束时按位置拒绝最后一个调用，不看参数；`MaxToolCallsPerStep` 截掉尾部时保留的调用全部执行；无工具调用的截断回复只在本来会 `completed` 时才以 `output_limit` 结束，完成门禁的纠正照常生效 | §10 R2、R3、R7 |
 | `4bd4b02` fix(checks) | `internal/evaluator/inputs.go`：schema 文件只在是工作区内普通文件且不超过 1 MiB 时读取；`$ref` 按排序遍历，最多 64 个文件 | §10 R4、R5 |
@@ -140,7 +140,7 @@ Anthropic 适配器存在同类缺陷（没有 `message_stop` 的流也会返回
 - DeepSeek 文档：thinking 模式默认开启；该模式下 temperature「has no effect」，不报错（Baseline A §4.2、§8.1，S12/S13）。
   `top_p` 在 thinking 模式下有效（有效范围 0.95–1.0）。
 - 判断：LC 自己没有发送过低的温度，所以修改 LC 的温度不能算修复。但「上游没有温度问题」没有被证明：本地桥之后
-  的 `ai.edynasty.asia` 和推理后端实际用什么采样参数看不到，DeepSeek 关于忽略 temperature 的说明也只适用于官方
+  的 `<REDACTED_ENDPOINT>` 和推理后端实际用什么采样参数看不到，DeepSeek 关于忽略 temperature 的说明也只适用于官方
   API。这一项保持未确定，要等第 1 阶段（G0 vs G1）结果再决定是否值得做参数实验。
 - `reasoning_effort` 是实际起作用的参数（low=50 / high=75 / max=100，默认 high）。官方 agentic 评测使用 max；
   LC 不发送；如果中间网关和上游也不注入，就运行在默认值（Baseline A §8.2）。网关 usage_logs 中 LC 请求的 effort
@@ -348,7 +348,7 @@ Desktop `main` 仍固定 Core `v0.1.4`，没有改动。
 | `protocol.MissingArguments` | 调用完全没有参数时，只有在服务端说明回复由模型自己结束（`stop`、`tool_calls`，旧版 `function_call`；Anthropic `end_turn`、`tool_use`、`stop_sequence`）时才存为 `{}`（有的服务端对无参调用什么都不发）；其他结束原因或没有结束原因时存为空 JSON 字符串 `""`，Loop 按「参数不是 JSON 对象」回工具错误，永不执行 |
 | OpenAI `finishError` | `content_filter` -> bad request（同一请求重试仍会被过滤，所以不重试）；`insufficient_system_resource`/`aborted` 仍是 availability |
 | Anthropic `stopError`、`mapStopReason` | `refusal` -> bad request（原来映射为 `stop`）；`model_context_window_exceeded` -> `length`，于是适用 LOOP-001 的全部规则（最后一个调用按位置拒绝；无调用回复以 `output_limit` 结束） |
-| `docs/agent-runtime.md` | 退出契约与参数规则同步 |
+| `docs/reference/agent-runtime.md` | 退出契约与参数规则同步 |
 
 没有改的合法差异：
 

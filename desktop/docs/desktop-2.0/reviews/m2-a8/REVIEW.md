@@ -2,7 +2,7 @@
 
 > 审核者：`M2A8Review`（没有参与 A2-8 与 `M2-L20`–`M2-L22` 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-a2-8`，分支 `review/desktop-2.0-a2-8`，起始 `664ef8a`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-a2-8`，分支 `review/desktop-2.0-a2-8`，起始 `664ef8a`。
 > 修复提交 `a7ae41c`（`M2A8-IR-F03`）、`b4ebdf8`（`M2A8-IR-F01`）、`c604db1` + `544d869` + `fd3ef68`（`M2A8-IR-F02`）、`223f147`（`M2A8-IR-F04`）都排在本报告之前。
 
 ## 1. 范围

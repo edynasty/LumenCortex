@@ -3,7 +3,7 @@
 - **Date:** 2026-10-25
 - **Slice:** H-1 (execution plan §5), read-only inventory. No test, source or Desktop file was run or modified.
 - **Branch / base:** `cog/h1` at `4c20959` (`cog/r1a`). Worktree `wt/core-h1`.
-- **Core scope:** the worktree above. **Desktop scope:** `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/LumenCortex-Desktop` at its working tree (`go.mod`: Core `v0.1.4`), read only.
+- **Core scope:** the worktree above. **Desktop scope:** `<WORKSPACE_ROOT>/desktop` at its working tree (`go.mod`: Core `v0.1.4`), read only.
 - **Status:** inventory complete. Every row is a grep hit; no assertion was evaluated by running tests.
 - **Contract sources:** `LumenCortex-Cognitive-Design-20261023/OPUS_FINAL_TECHNICAL_APPROVAL.md` §4 (C-1…C-9),
   `.../DATA_AND_FAILURES.md` §3/§5/§6/§7, `.../OPUS_ENGINEERING_EXECUTION_PLAN.md` §5 (H-1, T0-S1, T1-S1…S4).

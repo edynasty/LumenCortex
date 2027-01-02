@@ -1,6 +1,6 @@
 from pathlib import Path
 import hashlib,json,shutil,subprocess
-root=Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210"); base=Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex"); src=Path("/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs"); out=Path(__file__).parent
+root=Path("<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210"); base=Path("<WORKSPACE_ROOT>"); src=Path("<WORKSPACE_ROOT>/wt/core-d5-f4-r2-neon-eng01-08-remediation-20261210-patch/bench/evidence/core-d5-f4-r2-neon-eng01-08-remediation-20261210/raw_logs"); out=Path(__file__).parent
 h=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 frozen='d7711826c91ff487d1f6d6e4ca9d99aecf95159b'
 checks={}

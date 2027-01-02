@@ -1,5 +1,5 @@
 expected=7aeb1607ffa588727c6fe04873f7b58a1dc16f15
-cwd=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-merged-verification-20261122
+cwd=<WORKSPACE_ROOT>/wt/core-adr-0024-merged-verification-20261122
 GOFLAGS_process=<unset>
 argv=go test -count=1 -timeout=45m ./...
 sha=7aeb1607ffa588727c6fe04873f7b58a1dc16f15
@@ -12,11 +12,11 @@ BuildVersion:		26A434
 {
 	"CGO_ENABLED": "1",
 	"GOARCH": "arm64",
-	"GOENV": "/Users/tangxingpeng/Library/Application Support/go/env",
+	"GOENV": "<USER_HOME>/Library/Application Support/go/env",
 	"GOFLAGS": "",
-	"GOMODCACHE": "/Users/tangxingpeng/go/pkg/mod",
+	"GOMODCACHE": "<USER_HOME>/go/pkg/mod",
 	"GOOS": "darwin",
 	"GOWORK": ""
 }
-nested_go_env_GOMODCACHE=/Users/tangxingpeng/go/pkg/mod
-nested_go_env_GOCACHE=/Users/tangxingpeng/Library/Caches/go-build
+nested_go_env_GOMODCACHE=<USER_HOME>/go/pkg/mod
+nested_go_env_GOCACHE=<USER_HOME>/Library/Caches/go-build

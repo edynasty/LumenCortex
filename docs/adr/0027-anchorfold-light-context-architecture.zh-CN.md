@@ -5,7 +5,7 @@
 - **负责人：** Core 维护者
 - **取代：** 无；在 [ADR-0024](0024-candidate-context-projection-and-budget-guards.zh-CN.md) 基础上增加下述范围受限的修复例外。
 - **被取代：** 无
-- [English](0027-anchorfold-light-context-architecture.md) · [Agent 运行时](../agent-runtime.zh-CN.md)
+- [English](0027-anchorfold-light-context-architecture.md) · [Agent 运行时](../reference/agent-runtime.zh-CN.md)
 
 ## 背景与决策
 

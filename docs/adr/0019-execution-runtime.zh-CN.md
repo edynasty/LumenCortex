@@ -1,6 +1,6 @@
 # ADR-0019：执行 Runtime——超时、Deadline、后台任务和诊断
 
-> 现行修订：受管 Agent 命令默认 60 秒让出（`yield_sec` 可选 1–300 秒），原进程以 3600 秒可续租约继续。可续租任务替代旧前台默认硬杀逻辑。显式硬超时、运行截止、取消和撤回仍优先；到期时按本地新增输出及交互状态判断是否可续期，否则通知所属会话在宽限期内处置。不以静默判定死锁。[运行说明](../agent-runtime.zh-CN.md)。
+> 现行修订：受管 Agent 命令默认 60 秒让出（`yield_sec` 可选 1–300 秒），原进程以 3600 秒可续租约继续。可续租任务替代旧前台默认硬杀逻辑。显式硬超时、运行截止、取消和撤回仍优先；到期时按本地新增输出及交互状态判断是否可续期，否则通知所属会话在宽限期内处置。不以静默判定死锁。[运行说明](../reference/agent-runtime.zh-CN.md)。
 
 ## 目标
 统一 Agent 工具和后台命令的生命周期，让超时、取消、恢复和资源归属清楚。
@@ -28,7 +28,7 @@
 
 `Engine.DiagnosticStats().Resources` 和 `WorkspaceManager.ResourceSnapshot` 按需采样，不接入准入路径或模型输入。`resource.ObserveProcess` 每个进程只读一次 Go `HeapAlloc`、`HeapInuse`、`Sys`，不能按工作区重复累计，也不能与 RSS、Darwin `phys_footprint` 相加。Linux RSS = 驻留页数 × 系统页字节数。`walkChildren` 从已登记且仍受管的 LSP、ACP、后台 Job 及其守护进程出发，对可达 PID 去重后累加 RSS。Darwin 还枚举专用进程组，Linux 沿守护进程和命令的子树遍历，不含脱离或被重新托管的成员。跨进程共享页仍可能重复计入。不支持的平台为 `unavailable`；登记变动、取消、读取不完整或超出 512 个进程为 `unknown`，不能当作零。
 
-`resource.ObserveSQLite` 分开报告库文件和 WAL 长度、页数、当前连接的缓存设置。页大小为 $p$ 字节，`cache_size` 为 $c$，则名义目标为 $cp$ 字节（$c\ge0$）或 $-1024c$ 字节（$c<0$），不是实占量；驱动不暴露 `sqlite3_db_status`。连接忙时不报告页信息。`Manager.UsedBytes` 只统计尚未释放的显式预留，默认软硬阈值为 768 MiB / 1 GiB；Daemon 准入仍按 Go `HeapInuse` 估算。观测不调整计数，不增加硬限制。详见[运行参考](../agent-runtime.zh-CN.md#资源诊断)。
+`resource.ObserveSQLite` 分开报告库文件和 WAL 长度、页数、当前连接的缓存设置。页大小为 $p$ 字节，`cache_size` 为 $c$，则名义目标为 $cp$ 字节（$c\ge0$）或 $-1024c$ 字节（$c<0$），不是实占量；驱动不暴露 `sqlite3_db_status`。连接忙时不报告页信息。`Manager.UsedBytes` 只统计尚未释放的显式预留，默认软硬阈值为 768 MiB / 1 GiB；Daemon 准入仍按 Go `HeapInuse` 估算。观测不调整计数，不增加硬限制。详见[运行参考](../reference/agent-runtime.zh-CN.md#资源诊断)。
 
 ## 单次运行的工具调用预算
 

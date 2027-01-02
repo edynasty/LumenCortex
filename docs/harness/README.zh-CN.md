@@ -1,20 +1,20 @@
 # Agent Harness（执行框架）
 
-Harness 负责让 Agent 真正执行工作：调用工具、读写代码、运行命令、调试程序、管理任务和处理权限。Cognitive Core 提供知识和经验，Harness 负责把 Agent 的行动安全地执行出来。
+> **当前基线（`2027-01-02`）：** Go Core `0.4.1-preview`（`main`，`Host API 1.25`、SQLite Schema `0001`–`0056`，含 ADR-0030 可验证委派与合流门禁）。本目录下的 `capabilities.zh-CN.md` 与 `roadmap.zh-CN.md` 保留 `2026-11-12` 阶段快照；现行行为请以 [Go 运行时证据索引](../operations/go-runtime-evidence.md) 为准。
 
-**状态基线：Core main `c74ed36`，2026-11-12。** Core main、未合并候选和 Desktop 发布版本必须分开判断。
+Harness 负责让 Agent 真正执行工作：调用工具、读写代码、运行命令、调试程序、管理任务和处理权限。Cognitive Core 提供知识和经验，Harness 负责把 Agent 的行动安全地执行出来。
 
 ## 文档入口
 
 - [Harness 能力清单](capabilities.zh-CN.md)
 - [后续改进方向](roadmap.zh-CN.md)
-- [Agent Runtime](../agent-runtime.md)
-- [Agent Hub](../agent-hub.md)
-- [Agent 调试器](../agent-debugger.md)
-- [DAP 程序调试](../dap-debugger.md)
-- [持久化 Eval](../persistent-eval.md)
+- [Agent Runtime](../reference/agent-runtime.md)
+- [Agent Hub](../reference/agent-hub.md)
+- [Agent 调试器](../reference/agent-debugger.md)
+- [DAP 程序调试](../reference/dap-debugger.md)
+- [持久化 Eval](../reference/persistent-eval.md)
 - [编辑能力演进](../reports/harness-evolution-editing-20261110.md)
-- [安全与信任](../security-and-trust.md)
+- [安全与信任](../reference/security-and-trust.md)
 
 ## Core main 已有能力
 

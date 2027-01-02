@@ -2,7 +2,7 @@
 
 > 复核者：`S4VFixVerify`（两项修复都不是本复核者所写，也没有参与其实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`（取自本次运行的 runtime 元数据）。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-verify-s4v`，分支 `review/desktop-2.0-verify-s4v`，起始 `e7dd81c`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-verify-s4v`，分支 `review/desktop-2.0-verify-s4v`，起始 `e7dd81c`。
 > 复核对象：`22c1eb3`（`S4V-F01`，父 `a90916d`）、`b591282`（`S4V-F02`，父 `22c1eb3`）。
 > 契约：`docs/desktop-2.0/module-1-shell/DESIGN.md` §8.2（等待中的 `↩`：查询在答案到达前又改了就作废，包括改回同一文本）与 §8.3（弹出层在键盘焦点离开时关闭，焦点留在去处）。
 

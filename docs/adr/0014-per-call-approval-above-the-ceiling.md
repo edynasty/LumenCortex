@@ -141,5 +141,5 @@ ship with the Core change.
 
 ## Documentation impact
 
-`docs/security-and-trust.md` (human gates), `docs/agent-runtime.md` (statuses), ADR-0009
+`docs/reference/security-and-trust.md` (human gates), `docs/reference/agent-runtime.md` (statuses), ADR-0009
 (agent definition field), Desktop interaction spec.

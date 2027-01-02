@@ -21,7 +21,7 @@ FAIL
 BASELINE_D01_EXIT=1
 ## A01 TS probe
 
- RUN  v4.1.11 /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-hb-s08-targeted-closure-opus/frontend
+ RUN  v4.1.11 <WORKSPACE_ROOT>/wt/desktop-2.0-hb-s08-targeted-closure-opus/frontend
 
 stdout | test-results/opus-r5-workspace-commit.review.test.tsx > Stop: post-stop State reads are not discarded because the thread's one-row patch finished first
 state calls=4; shown status=interrupted activeRuns=[{"sessionId":"s1","runId":"r1","sessionEpoch":"1"}] liveRevision=5

@@ -1,6 +1,6 @@
 {
   "tag": "race_cognitive_teardown",
-  "cwd": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-runtime-reliability-astra-20261210",
+  "cwd": "<WORKSPACE_ROOT>/wt/core-runtime-reliability-astra-20261210",
   "argv": [
     "go",
     "test",

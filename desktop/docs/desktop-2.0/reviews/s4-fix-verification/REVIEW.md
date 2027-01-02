@@ -2,7 +2,7 @@
 
 > 复核者：`S4FixVerification`（没有参与这四个修复，也没有参与 S5 的修复；S5 的两项由 `S5IndependentReview` 与 `Main` 所写）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-verify-s4`，分支 `review/desktop-2.0-verify-s4`，起始 `36f8c35`（`feat/desktop-2.0-workbench` 的复制）。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-verify-s4`，分支 `review/desktop-2.0-verify-s4`，起始 `36f8c35`（`feat/desktop-2.0-workbench` 的复制）。
 > 本报告所在的提交是本分支 HEAD；四个复核对象与两项 S5 修复按顺序排在其前。
 
 ## 1. 范围

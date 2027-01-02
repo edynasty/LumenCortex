@@ -504,33 +504,33 @@ testing.runTests({0x104f1614f, 0x1f}, {0x104f2a093, 0x27}, 0x714828f3c888, {0x10
 testing.(*M).Run(0x714829340dc0)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2443 +0x578
 github.com/edynasty/LumenCortex/runtime.TestMain(0x714829340dc0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:76 +0x4e4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:76 +0x4e4
 main.main()
 	_testmain.go:1380 +0x88
 
 goroutine 370808 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x714829786420)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 548748 [select]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x71482fd578c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 548745 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 371258 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482e7049a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 555113 [IO wait]:
 internal/poll.runtime_pollWait(0x11322ca00, 0x72)
@@ -568,9 +568,9 @@ created by os/exec.(*Cmd).Start in goroutine 550710
 
 goroutine 548751 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x71482aac2880, {0x105945e80, 0x71482e826a50})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 550703 [runnable]:
 syscall.syscalln(0x104471e40, {0x714833ce2960, 0x3, 0x3})
@@ -600,37 +600,37 @@ os/exec.(*Cmd).Start(0x71482cfe84e0)
 os/exec.(*Cmd).Run(0x71482cfe84e0)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/exec/exec.go:629 +0x20
 github.com/edynasty/LumenCortex/internal/evaluator.git({0x105945eb8, 0x71482d91f3b0}, {0x71482e09e820?, 0x104450b2c?}, {0x714833ce31b0?, 0x4?, 0x714833ce2ec8?})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).snapshot(0x71482ad3a3c0, {0x105945eb8, 0x71482d91f3b0}, 0x1)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide(0x71482ad3a3c0, {0x105945eb8, 0x71482d91f3b0}, {0x71482ce59c20, 0x1, 0x20?}, {0x0, 0x0}, 0x714833ce4080)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482ad3a3c0, {0x71483197ab40, 0x3, 0x3}, 0x7148294ad090, {0x714830de8540, 0x20}}, {0x105945eb8, 0x71482d91f3b0}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x71482f69c090}, {0x714830de8540, 0x20}, {0x71483197ab40, 0x3, 0x3}, {0x714833ce4b58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x714830de8540, 0x20}, {0x714834701b80, 0x20}}, {0x105945e48, 0x71482f69c090}, {0x7148292a9b30, 0x4b}, {0x71482aae7b30, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x714830de8540, 0x20}, {0x714834701b80, 0x20}}, {0x105945e48, 0x71482f69c090}, {0x104ef721e, 0x10}, 0x71483237b5f0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x71482f69c090?}, 0x714833ce6c78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x7148327366e0, {0x105945e48, 0x71482f69c090}, {0x104ef721e, 0x10}, 0x71483237b5f0, 0x7148321b8d20)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x71482eda8488, {0x105945e80, 0x71482c352370})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b14240, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c008)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 555030 [runnable]:
 internal/poll.runtime_pollWait(0x1135ae600, 0x72)
@@ -670,13 +670,13 @@ goroutine 550708 [runnable]:
 github.com/mattn/go-sqlite3._Cfunc_sqlite3_finalize(0x7952890960)
 	_cgo_gotypes.go:900 +0x30
 github.com/mattn/go-sqlite3.(*SQLiteStmt).Close.func1(...)
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:2178
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:2178
 github.com/mattn/go-sqlite3.(*SQLiteStmt).Close(0x71482f82e960)
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:2178 +0x2f8
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:2178 +0x2f8
 github.com/mattn/go-sqlite3.(*SQLiteConn).exec(0x71482f914180, {0x105945eb8, 0x71482e582310}, {0x104f7b13d?, 0x1?}, {0x71482cfe1088, 0x10, 0x10})
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:982 +0x1d8
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3.go:982 +0x1d8
 github.com/mattn/go-sqlite3.(*SQLiteConn).ExecContext(0x714834d17be8?, {0x105945eb8?, 0x71482e582310?}, {0x104f7b13d?, 0x71482e582310?}, {0x71482cfe1088?, 0x714834d17be8?, 0x1043e4cc8?})
-	/Users/tangxingpeng/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3_sql.go:32 +0x2c
+	<USER_HOME>/go/pkg/mod/github.com/mattn/go-sqlite3@v1.14.49/sqlite3_sql.go:32 +0x2c
 database/sql.ctxDriverExec({0x105945eb8?, 0x71482e582310?}, {0x1130ac110?, 0x71482f914180?}, {0x0?, 0x0?}, {0x104f7b13d?, 0x10445483c?}, {0x71482cfe1088?, 0x8?, ...})
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/database/sql/ctxutil.go:31 +0xac
 database/sql.(*DB).execDC.func2()
@@ -688,67 +688,67 @@ database/sql.(*DB).execDC(0x71482eca7800?, {0x105945eb8, 0x71482e582310}, 0x7148
 database/sql.(*Conn).ExecContext(0x71482eca7800, {0x105945eb8, 0x71482e582310}, {0x104f7b13d, 0x15a}, {0x714834d18268, 0x10, 0x10})
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/database/sql/sql.go:2027 +0x88
 github.com/edynasty/LumenCortex/internal/session.(*Store).AppendEvalResult(_, {_, _}, {_, _}, {0x0, {0x0, 0x0}, {0x71482b50e470, 0x6}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:162 +0x950
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:162 +0x950
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).store(_, {_, _}, {0x0, {0x0, 0x0}, {0x71482b50e470, 0x6}, {0x71482b50e468, 0x4}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:406 +0x180
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:406 +0x180
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).run(_, {_, _}, {{0x71482b50e470, 0x6}, {0x71482b50e468, 0x4}, {0x71482d3ac930, 0x14}, {0x0, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:465 +0x5f0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:465 +0x5f0
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:204 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:204 +0xf0
 github.com/edynasty/LumenCortex/internal/evaluator.CheckVerdict(_, {_, _}, {{0x71482b50e470, 0x6}, {0x71482b50e468, 0x4}, {0x71482d3ac930, 0x14}, {0x0, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/evaluator.go:302 +0x1f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/evaluator.go:302 +0x1f8
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide(0x71482b434360, {0x105945eb8, 0x71482e582310}, {0x71482c717860, 0x1, 0x20?}, {0x0, 0x0}, 0x714834d1a080)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:202 +0x95c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:202 +0x95c
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482b434360, {0x71482b3b4f00, 0x3, 0x3}, 0x7148294ad090, {0x714830716ee0, 0x20}}, {0x105945eb8, 0x71482e582310}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x714832e7fc80}, {0x714830716ee0, 0x20}, {0x71482b3b4f00, 0x3, 0x3}, {0x714834d1ab58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x714830716ee0, 0x20}, {0x7148347017c0, 0x20}}, {0x105945e48, 0x714832e7fc80}, {0x71483585caa0, 0x4b}, {0x71482e365680, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x714830716ee0, 0x20}, {0x7148347017c0, 0x20}}, {0x105945e48, 0x714832e7fc80}, {0x104ef721e, 0x10}, 0x71482f861170)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x714832e7fc80?}, 0x714834d1cc78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x71482f86fb80, {0x105945e48, 0x714832e7fc80}, {0x104ef721e, 0x10}, 0x71482f861170, 0x714834a210e0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x714834d81208, {0x105945e80, 0x71482c352460})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b14250, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c490)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 371145 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x71482d3a9040)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 370812 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x714829786a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371257 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482e7049a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371363 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x71482e796500, {0x105945e80, 0x71482f111770})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 554800 [IO wait]:
 internal/poll.runtime_pollWait(0x11322c200, 0x72)
@@ -786,15 +786,15 @@ created by os/exec.(*Cmd).Start in goroutine 550706
 
 goroutine 371099 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x71482e7042c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 370933 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x714831b1e000, {0x105945e80, 0x714831c94280})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 555033 [runnable]:
 os/exec.(*Cmd).Start.gowrap2()
@@ -806,9 +806,9 @@ created by os/exec.(*Cmd).Start in goroutine 550706
 
 goroutine 370799 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x71483034b300, {0x105945e80, 0x7148292f2e10})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 555118 [runnable]:
 os/exec.(*Cmd).Start.gowrap2()
@@ -824,35 +824,35 @@ os/exec.(*Cmd).Start(0x714829faa9c0)
 os/exec.(*Cmd).Run(0x714829faa9c0)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/exec/exec.go:629 +0x20
 github.com/edynasty/LumenCortex/internal/evaluator.ignoredPaths({0x714832dbf040, 0xa0}, {0x714834d39c88, 0x2, 0x2})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:578 +0x1d0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:578 +0x1d0
 github.com/edynasty/LumenCortex/internal/evaluator.ResolveInputs({0x71482e09e820, 0xa0}, {0x71482f9e23c0, 0x3, 0x3})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:461 +0x678
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:461 +0x678
 github.com/edynasty/LumenCortex/runtime.(*Engine).effectiveChecks(0x7148337ba788)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
 github.com/edynasty/LumenCortex/runtime.(*Engine).approvedChecks(0x7148337ba788, {0x105945e48, 0x71482c1f4900})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:225 +0x78
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:225 +0x78
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x71482f46bea0, 0x20}, {0x714834701be0, 0x20}}, {0x105945e48, 0x71482c1f4900}, {0x714832560dc0, 0x4b}, {0x71482aae7c98, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x71482f46bea0, 0x20}, {0x714834701be0, 0x20}}, {0x105945e48, 0x71482c1f4900}, {0x104ef721e, 0x10}, 0x71482f69d230)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x71482c1f4900?}, 0x714834d3cc78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x71482f86fce0, {0x105945e48, 0x71482c1f4900}, {0x104ef721e, 0x10}, 0x71482f69d230, 0x714834cafe00)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x71482ed4a008, {0x105945e80, 0x714834f8e2d0})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b14210, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c3a8)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 555032 [select]:
 os/exec.(*Cmd).watchCtx(0x71482ba501a0, 0x71482cc29030)
@@ -862,27 +862,27 @@ created by os/exec.(*Cmd).Start in goroutine 550705
 
 goroutine 371310 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7148303960b0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371094 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x71482a05af70)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 370811 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 371259 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x71482e7049a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 555117 [runnable]:
 os/exec.(*Cmd).Start.gowrap1()
@@ -898,7 +898,7 @@ sync.runtime_SemacquireWaitGroup(0x714834fe9798?, 0xf8?)
 sync.(*WaitGroup).Wait(0x714834b8daf0)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/sync/waitgroup.go:206 +0xa8
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord(0x714830fcc248)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:150 +0x4dc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:150 +0x4dc
 testing.tRunner(0x714830fcc248, 0x105932748)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/testing/testing.go:2036 +0xc4
 created by testing.(*T).Run in goroutine 1
@@ -906,33 +906,33 @@ created by testing.(*T).Run in goroutine 1
 
 goroutine 549550 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7148324068f0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 370577 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x71482aeb8340)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 370807 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 371150 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x71482e396d80, {0x105945e80, 0x714831c21720})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 371312 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x7148303960b0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 550704 [select]:
 database/sql.(*DB).conn(0x714832f2dc70, {0x105945eb8, 0x71482f605260}, 0x1)
@@ -948,55 +948,55 @@ database/sql.(*DB).QueryContext(0x33047093cfd6d930?, {0x105945eb8?, 0x71482f6052
 database/sql.(*DB).QueryRowContext(...)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/database/sql/sql.go:1842
 github.com/edynasty/LumenCortex/internal/session.(*Store).oneEvalRow(0x7148294ad090, {0x105945eb8, 0x71482f605260}, {0x104f814d4, 0x20d}, {0x71483463f1a8, 0x5, 0x5})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:253 +0x78
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:253 +0x78
 github.com/edynasty/LumenCortex/internal/session.(*Store).DecidingEvalResult(0x7148294ad090, {0x105945eb8, 0x71482f605260}, {0x71483008b7e0?, 0x71482f99ac90?}, {0x71482ee49ed0, 0x6}, {0x71482bb126c0, 0x81}, {0x714831c372c0, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:213 +0xfc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/session/evaluator.go:213 +0xfc
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide(0x71482ff39140, {0x105945eb8, 0x71482f605260}, {0x7148311f9b80, 0x1, 0x20?}, {0x0, 0x0}, 0x714834640080)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:191 +0x640
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:191 +0x640
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482ff39140, {0x71483295dc20, 0x3, 0x3}, 0x7148294ad090, {0x71483008b7e0, 0x20}}, {0x105945eb8, 0x71482f605260}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x71482f69ced0}, {0x71483008b7e0, 0x20}, {0x71483295dc20, 0x3, 0x3}, {0x714834640b58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x71483008b7e0, 0x20}, {0x714831675120, 0x20}}, {0x105945e48, 0x71482f69ced0}, {0x7148291e09b0, 0x4b}, {0x7148358f77a0, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x71483008b7e0, 0x20}, {0x714831675120, 0x20}}, {0x105945e48, 0x71482f69ced0}, {0x104ef721e, 0x10}, 0x71482c1274a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x71482f69ced0?}, 0x714834642c78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x71482fdb6000, {0x105945e48, 0x71482f69ced0}, {0x104ef721e, 0x10}, 0x71482c1274a0, 0x7148321b9380)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x714835c27b08, {0x105945e80, 0x714834e5cc80})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714835d03530, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c0f0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 370814 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x714829786a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 370813 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x714829786a50)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371343 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x7148298d9d40)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 371144 [select, 3 minutes]:
 database/sql.(*DB).connectionOpener(0x71482944e340, {0x105945e80, 0x714831c21130})
@@ -1036,37 +1036,37 @@ os/exec.(*Cmd).Wait(0x71482ba501a0)
 os/exec.(*Cmd).Run(0x71482ba501a0)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/exec/exec.go:632 +0x38
 github.com/edynasty/LumenCortex/internal/evaluator.git({0x105945eb8, 0x71482eccf180}, {0x71482e09e820?, 0x104450b2c?}, {0x714833d091b0?, 0x4?, 0x714833d08ec8?})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).snapshot(0x71482f175bc0, {0x105945eb8, 0x71482eccf180}, 0x1)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide(0x71482f175bc0, {0x105945eb8, 0x71482eccf180}, {0x71482eeb92c0, 0x1, 0x20?}, {0x0, 0x0}, 0x714833d0a080)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482f175bc0, {0x714831ab85a0, 0x3, 0x3}, 0x7148294ad090, {0x71482d9cd620, 0x20}}, {0x105945eb8, 0x71482eccf180}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x714832e11650}, {0x71482d9cd620, 0x20}, {0x714831ab85a0, 0x3, 0x3}, {0x714833d0ab58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x71482d9cd620, 0x20}, {0x714831675260, 0x20}}, {0x105945e48, 0x714832e11650}, {0x714834b4f6d0, 0x4b}, {0x71482b1f84e0, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x71482d9cd620, 0x20}, {0x714831675260, 0x20}}, {0x105945e48, 0x714832e11650}, {0x104ef721e, 0x10}, 0x71483237b350)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x714832e11650?}, 0x714833d0cc78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x71482fdb7b80, {0x105945e48, 0x714832e11650}, {0x104ef721e, 0x10}, 0x71483237b350, 0x7148296f62a0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x71482dabe008, {0x105945e80, 0x7148324b6be0})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b8db00, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c1d8)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 371093 [select, 3 minutes]:
 database/sql.(*DB).connectionOpener(0x71482b088ea0, {0x105945e80, 0x714831c95310})
@@ -1076,15 +1076,15 @@ created by database/sql.OpenDB in goroutine 371077
 
 goroutine 370963 [select]:
 github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).loop(0x714830060780, {0x105945e80, 0x714831c94910})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:224 +0xf0
 created by github.com/edynasty/LumenCortex/internal/schedule.(*Scheduler).Start in goroutine 370570
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/schedule/scheduler.go:128 +0x3b0
 
 goroutine 371097 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482e7042c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 370929 [select, 3 minutes]:
 database/sql.(*DB).connectionOpener(0x7148316bf520, {0x105945e80, 0x714830bcbea0})
@@ -1102,21 +1102,21 @@ created by os/exec.(*Cmd).Start in goroutine 550703
 
 goroutine 371098 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482e7042c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 548747 [select]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482fd578c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 548746 [select]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x71482fd578c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371342 [select, 3 minutes]:
 database/sql.(*DB).connectionOpener(0x71482ae51ad0, {0x105945e80, 0x714830b5e190})
@@ -1126,21 +1126,21 @@ created by database/sql.OpenDB in goroutine 371334
 
 goroutine 371309 [runnable]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 370809 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x714829786420)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 370568 [select]:
 github.com/edynasty/LumenCortex/internal/diag.(*Log).run(0x714831a35ba0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:234 +0x11c
 created by github.com/edynasty/LumenCortex/internal/diag.Open in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/diag/diag.go:167 +0x418
 
 goroutine 370576 [select, 3 minutes]:
 database/sql.(*DB).connectionOpener(0x71482b7fcc30, {0x105945e80, 0x714831c204b0})
@@ -1150,9 +1150,9 @@ created by database/sql.OpenDB in goroutine 370570
 
 goroutine 371096 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 371077
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 550710 [syscall]:
 syscall.syscalln(0x104471d20, {0x714834d58ac8, 0x6, 0x6})
@@ -1178,37 +1178,37 @@ os/exec.(*Cmd).Wait(0x71482ba50340)
 os/exec.(*Cmd).Run(0x71482ba50340)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/exec/exec.go:632 +0x38
 github.com/edynasty/LumenCortex/internal/evaluator.git({0x105945eb8, 0x71482d91f650}, {0x71482e09e820?, 0x104450b2c?}, {0x714834d591b0?, 0x4?, 0x714834d58ec8?})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:880 +0x160
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).snapshot(0x71482ad3a540, {0x105945eb8, 0x71482d91f650}, 0x1)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:652 +0xb8
 github.com/edynasty/LumenCortex/internal/evaluator.(*Evaluator).Decide(0x71482ad3a540, {0x105945eb8, 0x71482d91f650}, {0x71482eeb9860, 0x1, 0x20?}, {0x0, 0x0}, 0x714834d5a080)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/run.go:166 +0x5c
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482ad3a540, {0x71482f9e2000, 0x3, 0x3}, 0x7148294ad090, {0x7148330a7ca0, 0x20}}, {0x105945eb8, 0x71482d91f650}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:169 +0x518
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x71482c126ff0}, {0x7148330a7ca0, 0x20}, {0x71482f9e2000, 0x3, 0x3}, {0x714834d5ab58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x7148330a7ca0, 0x20}, {0x714834701820, 0x20}}, {0x105945e48, 0x71482c126ff0}, {0x7148291e07d0, 0x4b}, {0x7148358f7788, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x7148330a7ca0, 0x20}, {0x714834701820, 0x20}}, {0x105945e48, 0x71482c126ff0}, {0x104ef721e, 0x10}, 0x71482cc5a540)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x71482c126ff0?}, 0x714834d5cc78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x714832736580, {0x105945e48, 0x71482c126ff0}, {0x104ef721e, 0x10}, 0x71482cc5a540, 0x71483051e180)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x714835d7d688, {0x105945e80, 0x7148324b6e60})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b14230, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c660)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 554799 [runnable]:
 runtime.goexit1()
@@ -1220,15 +1220,15 @@ created by os/exec.(*Cmd).Start in goroutine 550706
 
 goroutine 371311 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).worker(0x7148303960b0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:712 +0x138
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 371334
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:235 +0x300
 
 goroutine 371256 [select]:
 github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge.func1()
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:194 +0x108
 created by github.com/edynasty/LumenCortex/runtime.(*Engine).startDiagnosticsBridge in goroutine 371253
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/diagnostics.go:188 +0xe8
 
 goroutine 550709 [syscall]:
 syscall.syscalln(0x104471f60, {0x714833c43380, 0x3, 0x3})
@@ -1250,39 +1250,39 @@ os.OpenFile({0x71482f5cb8c0, 0xab}, 0x0, 0x0)
 os.Open(...)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/file.go:390
 github.com/edynasty/LumenCortex/internal/evaluator.fileDigest({0x714831f52000?, 0xa0?}, {0x71482cddb340?, 0x2?})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:634 +0x48
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:634 +0x48
 github.com/edynasty/LumenCortex/internal/evaluator.ResolveInputs({0x71482e09e820, 0xa0}, {0x71483197b2c0, 0x3, 0x3})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:466 +0x78c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:466 +0x78c
 github.com/edynasty/LumenCortex/runtime.(*Engine).effectiveChecks(0x7148337ba788)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
 github.com/edynasty/LumenCortex/runtime.(*Engine).approvedChecks(0x7148337ba788, {0x105945eb8, 0x71482ed34150})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482f537500, {0x71483197af00, 0x3, 0x3}, 0x7148294ad090, {0x71482f7bdd80, 0x20}}, {0x105945eb8, 0x71482ed34150}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:159 +0xa0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:159 +0xa0
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x714832c088a0}, {0x71482f7bdd80, 0x20}, {0x71483197af00, 0x3, 0x3}, {0x714833c44b58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x71482f7bdd80, 0x20}, {0x714834701660, 0x20}}, {0x105945e48, 0x714832c088a0}, {0x7148291e1360, 0x4b}, {0x7148358f77d0, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x71482f7bdd80, 0x20}, {0x714834701660, 0x20}}, {0x105945e48, 0x714832c088a0}, {0x104ef721e, 0x10}, 0x71483237b9b0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x714832c088a0?}, 0x714833c46c78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x7148298aa6e0, {0x105945e48, 0x714832c088a0}, {0x104ef721e, 0x10}, 0x71483237b9b0, 0x714834c29620)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x71482ed4a488, {0x105945e80, 0x71482db0bb30})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x7148346b62a0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c578)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 550706 [runnable]:
 internal/poll.(*FD).decref(0x71482f537b60?)
@@ -1302,45 +1302,45 @@ os/exec.(*Cmd).Start(0x71482b47b520)
 os/exec.(*Cmd).Run(0x71482b47b520)
 	/opt/homebrew/Cellar/go/1.26.5/libexec/src/os/exec/exec.go:629 +0x20
 github.com/edynasty/LumenCortex/internal/evaluator.ignoredPaths({0x71482ecbb900, 0xa0}, {0x714833c23718, 0x2, 0x2})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:578 +0x1d0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:578 +0x1d0
 github.com/edynasty/LumenCortex/internal/evaluator.ResolveInputs({0x71482e09e820, 0xa0}, {0x71482d5ff4a0, 0x3, 0x3})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:461 +0x678
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/evaluator/inputs.go:461 +0x678
 github.com/edynasty/LumenCortex/runtime.(*Engine).effectiveChecks(0x7148337ba788)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:63 +0x21c
 github.com/edynasty/LumenCortex/runtime.(*Engine).approvedChecks(0x7148337ba788, {0x105945eb8, 0x71482c6b9570})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/approvals.go:139 +0x44
 github.com/edynasty/LumenCortex/runtime.runChecks.Decide({0x7148337ba788, 0x71482fbe0060, {0x714831ab8780, 0x3, 0x3}, 0x7148294ad090, {0x71483017cf80, 0x20}}, {0x105945eb8, 0x71482c6b9570}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:159 +0xa0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/checks.go:159 +0xa0
 github.com/edynasty/LumenCortex/runtime.(*Engine).decideForCognition(0x7148337ba788, {0x105945e48, 0x714832c08f60}, {0x71483017cf80, 0x20}, {0x714831ab8780, 0x3, 0x3}, {0x714833c24b58, 0x1, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognition.go:678 +0x14c
 github.com/edynasty/LumenCortex/runtime.(*Engine).verifyAssertion(_, {_, _}, {_, _}, {{_, _}, {_, _}, {_, ...}, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/cognitive_graph.go:237 +0x44c
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.apply({0x7148337ba788, {0x71483017cf80, 0x20}, {0x714831675180, 0x20}}, {0x105945e48, 0x714832c08f60}, {0x714834dfa320, 0x4b}, {0x714835b3f638, ...}, ...)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:281 +0x1a80
 github.com/edynasty/LumenCortex/runtime.cognitiveAccess.CognitiveCall({0x7148337ba788, {0x71483017cf80, 0x20}, {0x714831675180, 0x20}}, {0x105945e48, 0x714832c08f60}, {0x104ef721e, 0x10}, 0x71482d2d1200)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_execution.go:134 +0x5f8
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).registerCognitiveTools.func1({0x105945e48?, 0x714832c08f60?}, 0x714833c26c78?, 0x10445163c?)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/cognitive.go:28 +0x6c
 github.com/edynasty/LumenCortex/internal/toolset.(*Set).Execute(0x714831b6a580, {0x105945e48, 0x714832c08f60}, {0x104ef721e, 0x10}, 0x71482d2d1200, 0x714834c29860)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/toolset/toolset.go:267 +0x2fc
 github.com/edynasty/LumenCortex/internal/agent.(*Loop).Run(_, {_, _}, {_, _}, {0x6, 0x0, {0x0, 0x0, 0x0}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/agent/loop.go:677 +0x828c
 github.com/edynasty/LumenCortex/runtime.(*preparedRun).execute(0x71482ed4a908, {0x105945e80, 0x714834e5cd70})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:262 +0x10c
 github.com/edynasty/LumenCortex/runtime.(*Engine).RunAgent(_, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, 0x0}, {0x714834b14262, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/agent.go:229 +0x34c
 github.com/edynasty/LumenCortex/runtime.(*Engine).runAgentWith(_, {_, _}, {_, _}, {_, _}, {{0x0, 0x0}, {0x0, ...}, ...})
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/testutil_test.go:139 +0x104
 github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord.func1(0x71483480c2c0)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:146 +0x2d4
 created by github.com/edynasty/LumenCortex/runtime.TestExperienceSettlesEveryConcurrentConsumerOfAFullRecord in goroutine 549545
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/runtime/experience_settlement_contention_review_test.go:136 +0x3c8
 
 goroutine 370810 [select, 3 minutes]:
 github.com/edynasty/LumenCortex/internal/jobs.(*Manager).retentionLoop(0x714829786420)
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:686 +0xc0
 created by github.com/edynasty/LumenCortex/internal/jobs.(*Manager).Start in goroutine 370922
-	/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
+	<WORKSPACE_ROOT>/wt/core-adr-0024-sol-rev-01-astra-final-20261122/internal/jobs/jobs.go:239 +0x3bc
 
 goroutine 555114 [IO wait]:
 internal/poll.runtime_pollWait(0x1135ae200, 0x72)

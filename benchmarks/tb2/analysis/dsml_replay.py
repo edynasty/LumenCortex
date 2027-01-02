@@ -31,7 +31,7 @@ LEAKS = ("<｜begin▁of▁sentence｜>", "</thinking>", "｜｜DSML｜｜")
 # priced as cache misses: an upper bound, since repetitions of one prompt can hit DeepSeek's prefix cache.
 PEAK = {"miss": 0.3, "out": 1.2}
 
-# G0: the chain W13 ran on (metering proxy -> local sub2api -> ai.edynasty.asia /v1/responses).
+# G0: the chain W13 ran on (metering proxy -> local sub2api -> <REDACTED_ENDPOINT> /v1/responses).
 # G1: DeepSeek's own API, Chat Completions, documented model id (Baseline A §2.1).
 CELLS = {
     1: {

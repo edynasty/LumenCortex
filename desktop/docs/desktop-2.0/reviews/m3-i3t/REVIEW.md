@@ -2,7 +2,7 @@
 
 > 审核者：`I3TReview`（没有参与 I3-T 与随附四项修正的任何实现；`M2A6-V-F01` 的复核也由本审核承担，其作者不是本审核）。
 > 运行时报告的模型：`combo/deepseek-v4.1-flash`（会话记录头为 `local/combo/deepseek-v4.1-flash`；本次运行不接受图像输入，所有观感结论都是测量值）。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-i3t`，分支 `review/desktop-2.0-i3t`，起始 `049cda7`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-i3t`，分支 `review/desktop-2.0-i3t`，起始 `049cda7`。
 > 一个修复提交 `6fdfc66`（`I3T-IR-F01`）排在本报告之前。
 
 ## 1. 范围

@@ -10,7 +10,7 @@ Original pre-remediation documents (`INDEX.md`, `SHA256SUMS`, `docs/reports/core
 
 ## 2. Full Regression on Exact Merged `M2` (`d0cb171d0319bd0d523bbc19241343b9d1c3e60c`)
 
-Executed once sequentially on clean detached worktree `wt/core-final-merged-regression-20261124` (`go version go1.26.5 darwin/arm64`, `GOFLAGS=[]`, `CGO_ENABLED=1`, `GOWORK=off`, `GOMODCACHE=/Users/tangxingpeng/go/pkg/mod`). Raw logs and SHA256 manifest archived in `postmerge-regression-m2/`:
+Executed once sequentially on clean detached worktree `wt/core-final-merged-regression-20261124` (`go version go1.26.5 darwin/arm64`, `GOFLAGS=[]`, `CGO_ENABLED=1`, `GOWORK=off`, `GOMODCACHE=<USER_HOME>/go/pkg/mod`). Raw logs and SHA256 manifest archived in `postmerge-regression-m2/`:
 
 | Gate | Command | Window (UTC) | Exit | Result |
 |---|---|---|---|---|

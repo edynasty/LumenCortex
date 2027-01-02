@@ -26,8 +26,8 @@
 ## 2. Root-Cause Verification of Historical Gate-3 Failure
 
 - **Source trace:** In `cmd/lcx-go/provider_test.go:35-42`, `TestMain` populates unset `GOMODCACHE` and `GOCACHE` via `exec.Command("go", "env", name).Output()` and `os.Setenv`.
-- **Contamination mechanism:** In the historical run (`../adr-0024-merged-7aeb160-20261122/gates/03-go-test-all/meta.txt`), the runner set `GOFLAGS=-json`. Child `go env GOMODCACHE` inherited `-json` and returned a multi-line JSON object (`"{\n\t\"GOMODCACHE\": \"/Users/tangxingpeng/go/pkg/mod\"\n}"`), causing `TestDBCommandDispatchesBeforeOpen` (`cmd/lcx-go/db_test.go:152-157`) to fail its nested `go build` (`stdout.json` line 494: `go: GOMODCACHE entry is relative; must be absolute path`).
-- **Clean recovery:** With `GOFLAGS` unset in the process environment (`GOFLAGS_process=<unset>`, `go env GOFLAGS=""`, `nested_go_env_GOMODCACHE=/Users/tangxingpeng/go/pkg/mod`), `cmd/lcx-go` (`10.669s`) and the entire module suite passed on unchanged SHA `7aeb1607ffa588727c6fe04873f7b58a1dc16f15`. The historical exit-1 artifacts remain intact and separate.
+- **Contamination mechanism:** In the historical run (`../adr-0024-merged-7aeb160-20261122/gates/03-go-test-all/meta.txt`), the runner set `GOFLAGS=-json`. Child `go env GOMODCACHE` inherited `-json` and returned a multi-line JSON object (`"{\n\t\"GOMODCACHE\": \"<USER_HOME>/go/pkg/mod\"\n}"`), causing `TestDBCommandDispatchesBeforeOpen` (`cmd/lcx-go/db_test.go:152-157`) to fail its nested `go build` (`stdout.json` line 494: `go: GOMODCACHE entry is relative; must be absolute path`).
+- **Clean recovery:** With `GOFLAGS` unset in the process environment (`GOFLAGS_process=<unset>`, `go env GOFLAGS=""`, `nested_go_env_GOMODCACHE=<USER_HOME>/go/pkg/mod`), `cmd/lcx-go` (`10.669s`) and the entire module suite passed on unchanged SHA `7aeb1607ffa588727c6fe04873f7b58a1dc16f15`. The historical exit-1 artifacts remain intact and separate.
 
 ## 3. Verified Gate Accounting at `7aeb1607ffa588727c6fe04873f7b58a1dc16f15`
 

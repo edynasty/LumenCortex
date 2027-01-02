@@ -2,7 +2,7 @@
 
 > 审核者：`M2A6Review2`（没有参与 A2-6 与 `M2-L08`–`M2-L11` 的实现）。
 > 运行时报告的模型：`local/combo/deepseek-v4.1-flash`。
-> 工作树 `/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-m2a6`，分支 `review/desktop-2.0-m2-a6`，起始 `0e5b62d`。
+> 工作树 `<WORKSPACE_ROOT>/wt/desktop-2.0-review-m2a6`，分支 `review/desktop-2.0-m2-a6`，起始 `0e5b62d`。
 > 修复提交 `c74ba1e9e1`（`M2A6-IR-F01`）排在本报告之前。
 
 ## 1. 范围

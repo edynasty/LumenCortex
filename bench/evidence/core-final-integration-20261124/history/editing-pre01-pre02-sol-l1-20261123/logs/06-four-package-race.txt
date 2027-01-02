@@ -1,5 +1,5 @@
 start=2026-11-23T09:28:52Z
-cwd=/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-editing-pre01-pre02-sol-l1-20261123
+cwd=<WORKSPACE_ROOT>/wt/core-editing-pre01-pre02-sol-l1-20261123
 command=go test -race -count=1 ./internal/editing ./internal/toolset ./internal/agent ./internal/session 
 ok  	github.com/edynasty/LumenCortex/internal/editing	18.839s
 ok  	github.com/edynasty/LumenCortex/internal/toolset	104.806s
