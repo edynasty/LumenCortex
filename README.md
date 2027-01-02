@@ -18,7 +18,7 @@ LumenCortex is a coding-agent harness with its own cognitive architecture. It is
   <img src="docs/assets/architecture/system-architecture.png" alt="LumenCortex system architecture" width="100%">
 </p>
 
-[Open the full-size architecture diagram](docs/assets/architecture/system-architecture.png).
+[Open full-size English diagram](docs/assets/architecture/system-architecture.png) · [中文版架构图](docs/assets/architecture/system-architecture.zh-CN.png) · [Explore all 8 bilingual architecture blueprints](https://edynasty.github.io/LumenCortex/architecture/architecture-diagrams).
 
 ## Current source and release baseline
 

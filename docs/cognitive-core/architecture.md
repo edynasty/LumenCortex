@@ -6,6 +6,12 @@
 
 Core keeps one Go `runtime.Engine`, one Agent Loop, one SQLite store, the existing evaluator, maintenance lease, Governor and source-fence/purge machinery. The domains below describe responsibilities, not separate services.
 
+<p align="center">
+  <img src="../assets/architecture/cognitive-experience-lifecycle.png" alt="Cognitive Core v1.0, Verified Experience, and Host Lifecycle Governor architecture" width="100%">
+</p>
+
+_Verified source anchors: 4D Context Graph `internal/session/cognitive_graph.go:72-258` · Scoped recall `internal/session/cognitive_graph.go:312-410` · Verified Experience `internal/session/experience.go:177-437` · Host-only Governor `internal/cognition/governor.go:153-289` and `internal/cognition/governor.go:331-465`._
+
 ```mermaid
 flowchart LR
   T[Task State and current task] --> A[Attention: scoped bounded recall]

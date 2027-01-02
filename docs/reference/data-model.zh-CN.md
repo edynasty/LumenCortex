@@ -2,6 +2,12 @@
 
 Core 使用 SQLite 保存 Agent 执行状态和认知数据。数据库位于工作区状态目录，不应与项目源码混在一起。
 
+<p align="center">
+  <img src="../assets/architecture/persistence-data-flow.zh-CN.png" alt="SQLite WAL 0001–0056 与工作树持久化架构图" width="100%">
+</p>
+
+_关键实现锚点：ContextEpoch 迁移 `internal/migrate/sql/0056_context_base_seq.sql:1-8` · 纪元读写 `internal/session/context_epoch.go:60-107` · 重启失败关闭对账 `runtime/engine.go:686-706` · 展示思考隔离 `internal/session/display_thoughts.go:15-104`。_
+
 ## 受管目标（Home 库）
 
 `goals` 绑定私有控制会话、不可变验收和授权修订。Continuous 复用同一 Episode 和会话。Watch 在同一事务推进游标并写去重收件箱，每个事件隔离为一个 Episode。会话开关不授予执行权。`goal_attempts` 保存唯一未结预留与单调递增的 Fence。原生 Run 证据、副作用核对和累计账本共同决定下一状态，客户端回执不能替代验收。副作用不明时阻止重放，Owner 核对只记录事实，不重新执行。见[受管 Goal 上限](agent-runtime.zh-CN.md#受管-goal-上限)。

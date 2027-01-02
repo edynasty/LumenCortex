@@ -17,10 +17,10 @@ LumenCortex 是拥有自身认知架构的 Coding Agent Harness，不绑定单�
 > 图是记忆，Light 是注意力，Decision 是判断，Think 是深度推理，Agent 是执行。
 
 <p align="center">
-  <img src="docs/assets/architecture/system-architecture.png" alt="LumenCortex 系统架构" width="100%">
+  <img src="docs/assets/architecture/system-architecture.zh-CN.png" alt="LumenCortex 系统架构" width="100%">
 </p>
 
-[查看完整尺寸的系统架构图](docs/assets/architecture/system-architecture.png)。
+[查看完整尺寸的中文系统架构图](docs/assets/architecture/system-architecture.zh-CN.png) · [English Diagram](docs/assets/architecture/system-architecture.png) · [8 张中英双语全景架构蓝图](https://edynasty.github.io/LumenCortex/zh/architecture/architecture-diagrams)。
 
 ## 当前源码与发布基线
 

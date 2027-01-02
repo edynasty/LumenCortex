@@ -81,6 +81,37 @@ function collectActiveRewrittenSet(dir: string): Set<string> {
 }
 
 const ACTIVE_REWRITTEN_ROUTES = collectActiveRewrittenSet(DOCS_ROOT)
+const SOURCE_LINE_COUNT_CACHE = new Map<string, number>()
+
+const CODE_CITE_RE =
+  /^([A-Za-z0-9_.\-/]+\.(?:go|sql|ts|tsx|js|mjs|cjs|py|sh|yml|yaml|json|md)):(\d+)(?:[-–](\d+))?$/
+
+function getRepoFileLineCount(repoRel: string): number {
+  const cached = SOURCE_LINE_COUNT_CACHE.get(repoRel)
+  if (cached !== undefined) return cached
+  const abs = path.resolve(REPO_ROOT, repoRel)
+  const rel = toPosix(path.relative(REPO_ROOT, abs))
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(abs)) {
+    SOURCE_LINE_COUNT_CACHE.set(repoRel, -1)
+    return -1
+  }
+  const stat = fs.statSync(abs)
+  if (!stat.isFile()) {
+    SOURCE_LINE_COUNT_CACHE.set(repoRel, -1)
+    return -1
+  }
+  const count = fs.readFileSync(abs, 'utf8').split('\n').length
+  SOURCE_LINE_COUNT_CACHE.set(repoRel, count)
+  return count
+}
+
+function escapeHtmlAttr(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
 
 function resolveSingleLangFallback(rewrittenRel: string): {
   fallback: string
@@ -742,13 +773,71 @@ export default defineConfig({
               const kind = stat.isDirectory() ? 'tree' : 'blob'
               const suffix = relToRepo ? `/${relToRepo}` : ''
               token.attrs[hrefIdx][1] = `${GITHUB_REPO}/${kind}/main${suffix}${anchor}`
+              if (kind === 'blob' && /^#L\d+(-L\d+)?$/.test(anchor)) {
+                token.attrJoin('class', 'lc-code-cite')
+              }
             }
           }
         }
       })
 
+      // 1b. RepoWiki-style verified inline code citations (`path/to/file.go:10-40`)
+      //     Verifies file existence and exact line bounds on disk at build time and
+      //     renders a clickable GitHub line-anchored pill without touching unverified prose.
+      md.core.ruler.after('lc_physical_repo_links', 'lc_repowiki_code_citations', (state) => {
+        for (const blockToken of state.tokens) {
+          if (blockToken.type !== 'inline' || !blockToken.children) continue
+
+          let linkDepth = 0
+          const updated: typeof blockToken.children = []
+
+          for (const child of blockToken.children) {
+            if (child.type === 'link_open') {
+              linkDepth += 1
+              updated.push(child)
+              continue
+            }
+            if (child.type === 'link_close') {
+              linkDepth = Math.max(0, linkDepth - 1)
+              updated.push(child)
+              continue
+            }
+
+            if (child.type === 'code_inline' && linkDepth === 0) {
+              const match = CODE_CITE_RE.exec(child.content.trim())
+              if (match) {
+                const repoRel = match[1]
+                const startLine = Number(match[2])
+                const endLine = match[3] ? Number(match[3]) : startLine
+                const totalLines = getRepoFileLineCount(repoRel)
+                if (totalLines > 0 && startLine >= 1 && endLine >= startLine && endLine <= totalLines) {
+                  const anchor =
+                    endLine > startLine ? `#L${startLine}-L${endLine}` : `#L${startLine}`
+                  const lineBadge =
+                    endLine > startLine ? `L${startLine}–${endLine}` : `L${startLine}`
+                  const url = `${GITHUB_REPO}/blob/main/${repoRel}${anchor}`
+                  const tooltip = `Verified source: ${repoRel} (${lineBadge} / ${totalLines} lines)`
+
+                  const htmlTok = new state.Token('html_inline', '', 0)
+                  htmlTok.content =
+                    `<a class="lc-code-cite" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtmlAttr(tooltip)}">` +
+                    `<span class="lc-cite-path">${escapeHtmlAttr(repoRel)}</span>` +
+                    `<span class="lc-cite-lines">${lineBadge}</span></a>`
+                  updated.push(htmlTok)
+                  continue
+                }
+              }
+            }
+
+            updated.push(child)
+          }
+
+          blockToken.children = updated
+        }
+      })
+
       // 2. Auto-append collapsible interactive MermaidDiagram right below paragraphs referencing docs/diagrams/*.mmd
-      md.core.ruler.after('lc_physical_repo_links', 'lc_diagram_auto_embed', (state) => {
+      md.core.ruler.after('lc_repowiki_code_citations', 'lc_diagram_auto_embed', (state) => {
         const nextTokens: typeof state.tokens = []
         const seenMmdInFile = new Set<string>()
 

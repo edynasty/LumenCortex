@@ -2,6 +2,12 @@
 
 本文说明一次 Agent Run 从启动到结束会发生什么。
 
+<p align="center">
+  <img src="../assets/architecture/agent-execution-flow.zh-CN.png" alt="LumenCortex Agent 端到端单轮执行与验证门禁闭环图" width="100%">
+</p>
+
+_关键实现锚点：主循环 `internal/agent/loop.go:220-355` · 候选上下文投影 `internal/agent/send.go:110-289` · 单事务信封准入 `internal/agent/envelope.go:498-584` · 展示思考隔离 `internal/session/display_thoughts.go:15-104` · 验证门禁 `internal/agent/verifygate.go:51-265`。_
+
 ## 1. 启动
 
 Host 提供任务目标、Session、模型配置、权限策略、工作区和可选 Workflow/交付合同。Core 检查配置、Session 状态和执行权限。

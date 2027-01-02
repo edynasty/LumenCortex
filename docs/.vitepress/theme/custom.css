@@ -1,46 +1,49 @@
-/* LumenCortex Documentation Portal — Semantic Architecture Palette & Modern Web Guidance Tokens */
+/* LumenCortex Documentation Portal — High-Craft Engineering Blueprint Theme */
 
 :root {
   color-scheme: light dark;
 
-  /* Brand & Architectural Plane Tokens (aligned with docs/operations/documentation-guide.md) */
-  --lc-brand-light: #0369a1;
-  --lc-brand-dark: #38bdf8;
-  --lc-brand-hover-light: #0284c7;
-  --lc-brand-hover-dark: #7dd3fc;
+  /* Core Ink & Surface Tokens (Light) */
+  --lc-canvas: #fafbfd;
+  --lc-surface: #ffffff;
+  --lc-surface-subtle: #f4f7fb;
+  --lc-surface-hover: #eef3f9;
+  --lc-border: rgba(15, 23, 42, 0.09);
+  --lc-border-strong: rgba(15, 23, 42, 0.17);
+  --lc-ink: #0b1220;
+  --lc-ink-secondary: #334155;
+  --lc-ink-muted: #5b6b82;
 
-  --lc-plane-entry: #1e3a5f;
-  --lc-plane-workflow-light: #4338ca;
-  --lc-plane-workflow-dark: #818cf8;
-  --lc-plane-cognitive-light: #0e7490;
-  --lc-plane-cognitive-dark: #22d3ee;
-  --lc-plane-execution-light: #047857;
-  --lc-plane-execution-dark: #34d399;
-  --lc-plane-host-light: #b45309;
-  --lc-plane-host-dark: #fbbf24;
-  --lc-plane-storage-light: #6d28d9;
-  --lc-plane-storage-dark: #c084fc;
+  /* Component token aliases */
+  --lc-surface-card: var(--lc-surface);
+  --lc-surface-elevated: var(--lc-surface-subtle);
+  --lc-border-subtle: var(--lc-border);
+  --lc-text-primary: var(--lc-ink);
+  --lc-text-secondary: var(--lc-ink-secondary);
+  --lc-text-muted: var(--lc-ink-muted);
 
-  --lc-surface-elevated: #f8fafc;
-  --lc-surface-card: #ffffff;
-  --lc-border-subtle: #e2e8f0;
-  --lc-border-strong: #cbd5e1;
-  --lc-text-primary: #0f172a;
-  --lc-text-secondary: #334155;
-  --lc-text-muted: #475569;
+  /* Architectural Plane Accents */
+  --lc-plane-workflow: #4338ca;
+  --lc-plane-cognitive: #0e7490;
+  --lc-plane-execution: #047857;
+  --lc-plane-host: #b45309;
+  --lc-plane-storage: #6d28d9;
+  --lc-plane-airgap: #be123c;
 
-  --lc-plane-workflow: var(--lc-plane-workflow-light);
-  --lc-plane-cognitive: var(--lc-plane-cognitive-light);
-  --lc-plane-execution: var(--lc-plane-execution-light);
-  --lc-plane-host: var(--lc-plane-host-light);
-  --lc-plane-storage: var(--lc-plane-storage-light);
+  /* VitePress Brand & Shell Integration */
+  --vp-c-brand-1: #0b5cab;
+  --vp-c-brand-2: #0369a1;
+  --vp-c-brand-3: #0284c7;
+  --vp-c-brand-soft: rgba(3, 105, 161, 0.09);
 
-  /* VitePress Brand Overrides */
-  --vp-c-brand-1: #0369a1;
-  --vp-c-brand-2: #0284c7;
-  --vp-c-brand-3: #0ea5e9;
-  --vp-c-brand-soft: rgba(2, 132, 199, 0.12);
+  --vp-c-bg: #fafbfd;
+  --vp-c-bg-alt: #f3f6fa;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f4f7fb;
+  --vp-c-divider: rgba(15, 23, 42, 0.09);
 
+  --vp-font-family-base: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --vp-font-family-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --vp-layout-max-width: 1480px;
   accent-color: var(--vp-c-brand-1);
 }
@@ -48,57 +51,128 @@
 html.dark {
   color-scheme: dark;
 
-  --lc-surface-elevated: #0f172a;
-  --lc-surface-card: #131c2e;
-  --lc-border-subtle: #1e293b;
-  --lc-border-strong: #334155;
-  --lc-text-primary: #f1f5f9;
-  --lc-text-secondary: #cbd5e1;
-  --lc-text-muted: #94a3b8;
+  --lc-canvas: #070b14;
+  --lc-surface: #0d1424;
+  --lc-surface-subtle: #111b30;
+  --lc-surface-hover: #16233d;
+  --lc-border: rgba(148, 163, 184, 0.14);
+  --lc-border-strong: rgba(148, 163, 184, 0.28);
+  --lc-ink: #f1f5f9;
+  --lc-ink-secondary: #cbd5e1;
+  --lc-ink-muted: #8ea0b8;
 
-  --lc-plane-workflow: var(--lc-plane-workflow-dark);
-  --lc-plane-cognitive: var(--lc-plane-cognitive-dark);
-  --lc-plane-execution: var(--lc-plane-execution-dark);
-  --lc-plane-host: var(--lc-plane-host-dark);
-  --lc-plane-storage: var(--lc-plane-storage-dark);
+  --lc-plane-workflow: #818cf8;
+  --lc-plane-cognitive: #22d3ee;
+  --lc-plane-execution: #34d399;
+  --lc-plane-host: #fbbf24;
+  --lc-plane-storage: #c084fc;
+  --lc-plane-airgap: #fb7185;
 
   --vp-c-brand-1: #38bdf8;
   --vp-c-brand-2: #7dd3fc;
   --vp-c-brand-3: #0ea5e9;
-  --vp-c-brand-soft: rgba(56, 189, 248, 0.15);
+  --vp-c-brand-soft: rgba(56, 189, 248, 0.13);
 
-  --vp-c-bg: #0b1120;
-  --vp-c-bg-alt: #0f172a;
-  --vp-c-bg-elv: #131c2e;
-  --vp-c-bg-soft: #131c2e;
+  --vp-c-bg: #070b14;
+  --vp-c-bg-alt: #0b1120;
+  --vp-c-bg-elv: #0f172a;
+  --vp-c-bg-soft: #111b30;
+  --vp-c-divider: rgba(148, 163, 184, 0.13);
 }
 
 html:not(.dark) {
   color-scheme: light;
 }
 
-/* Accessible keyboard focus indicators (WCAG 2.4.7 / 1.4.11 >= 3:1 contrast) */
+/* Frosted Navbar Polish */
+.VPNavBar {
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+}
+
+.VPNavBar.has-sidebar .content-body,
+.VPNavBar:not(.has-sidebar) {
+  background-color: color-mix(in srgb, var(--vp-c-bg) 84%, transparent) !important;
+}
+
+.VPNavBarTitle .logo {
+  border-radius: 6px;
+}
+
+/* Accessible keyboard focus indicators (WCAG 2.4.7 / 1.4.11 >= 3:1) */
 :where(a:any-link, button, summary, [role="tab"]):focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
 
-/* Content readability & architecture image zoom affordance */
+/* RepoWiki Verified Source-Line Citation Pill (`file.go:10-40`) */
+a.lc-code-cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin: 0 1px;
+  border-radius: 6px;
+  border: 1px solid var(--lc-border-strong);
+  background: var(--lc-surface-subtle);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.78em;
+  line-height: 1.35;
+  text-decoration: none !important;
+  vertical-align: baseline;
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+a.lc-code-cite:hover {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  transform: translateY(-0.5px);
+}
+
+a.lc-code-cite .lc-cite-path {
+  padding: 1px 6px 1px 7px;
+  color: var(--lc-ink-secondary);
+  font-weight: 500;
+}
+
+a.lc-code-cite .lc-cite-lines {
+  padding: 1px 6px;
+  background: var(--vp-c-brand-soft);
+  border-left: 1px solid var(--lc-border);
+  color: var(--vp-c-brand-1);
+  font-weight: 700;
+}
+
+a.lc-code-cite:hover .lc-cite-path {
+  color: var(--lc-ink);
+}
+
+/* Architecture Diagrams inside Markdown Articles */
 .vp-doc img[src*="architecture/"] {
-  border-radius: 10px;
-  border: 1px solid var(--lc-border-subtle);
+  border-radius: 12px;
+  border: 1px solid var(--lc-border-strong);
   background: #ffffff;
   padding: 6px;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.07);
   cursor: zoom-in;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
 .vp-doc img[src*="architecture/"]:hover {
   border-color: var(--vp-c-brand-1);
-  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.14);
+  box-shadow: 0 14px 36px rgba(3, 105, 161, 0.14);
 }
 
-/* MathJax horizontal overflow guard on mobile viewports */
+/* Doc Typography & Table Polish */
+.vp-doc h1 {
+  letter-spacing: -0.025em;
+}
+
+.vp-doc h2 {
+  letter-spacing: -0.015em;
+  border-top-color: var(--lc-border);
+}
+
 .vp-doc mjx-container[display="true"] {
   overflow-x: auto;
   overflow-y: hidden;
@@ -106,11 +180,11 @@ html:not(.dark) {
   max-width: 100%;
 }
 
-/* Responsive tables */
 .vp-doc table {
   display: block;
   overflow-x: auto;
   width: 100%;
+  border-radius: 8px;
 }
 
 /* Single-language shared spec notice banner */
@@ -120,17 +194,17 @@ html:not(.dark) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-bottom: 1.25rem;
-  padding: 0.65rem 1rem;
-  border-radius: 8px;
-  border: 1px solid var(--lc-border-subtle);
-  background: var(--vp-c-brand-soft);
-  font-size: 0.875rem;
-  color: var(--lc-text-secondary);
+  margin-bottom: 1.4rem;
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--lc-border-strong);
+  background: var(--lc-surface-subtle);
+  font-size: 0.86rem;
+  color: var(--lc-ink-secondary);
 }
 
 .lc-shared-spec-banner a {
-  font-weight: 600;
+  font-weight: 650;
   color: var(--vp-c-brand-1);
   text-decoration: none;
   min-block-size: 24px;
@@ -142,23 +216,23 @@ html:not(.dark) {
   text-decoration: underline;
 }
 
-/* Native <dialog> Full-Resolution Architecture Lightbox */
+/* Native <dialog> Full-Resolution Blueprint Lightbox */
 dialog.lc-lightbox {
-  max-width: min(96vw, 1680px);
+  max-width: min(96vw, 1720px);
   max-height: 94vh;
   width: fit-content;
   margin: auto;
   padding: 0;
   border: 1px solid var(--lc-border-strong);
-  border-radius: 12px;
-  background: var(--lc-surface-card);
-  color: var(--lc-text-primary);
-  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.45);
+  border-radius: 14px;
+  background: var(--lc-surface);
+  color: var(--lc-ink);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.52);
 }
 
 dialog.lc-lightbox::backdrop {
-  background: rgba(8, 13, 26, 0.78);
-  backdrop-filter: blur(4px);
+  background: rgba(5, 9, 20, 0.82);
+  backdrop-filter: blur(6px);
 }
 
 .lc-lightbox-bar {
@@ -166,28 +240,28 @@ dialog.lc-lightbox::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.65rem 1rem;
-  border-bottom: 1px solid var(--lc-border-subtle);
-  background: var(--lc-surface-elevated);
+  padding: 0.75rem 1.15rem;
+  border-bottom: 1px solid var(--lc-border);
+  background: var(--lc-surface-subtle);
 }
 
 .lc-lightbox-title {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--lc-text-primary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--lc-ink);
   margin: 0;
 }
 
 .lc-lightbox-close {
   min-inline-size: 32px;
   min-block-size: 32px;
-  padding: 0.25rem 0.65rem;
-  border-radius: 6px;
+  padding: 0.25rem 0.75rem;
+  border-radius: 7px;
   border: 1px solid var(--lc-border-strong);
-  background: var(--lc-surface-card);
-  color: var(--lc-text-primary);
-  font-size: 0.8125rem;
-  font-weight: 600;
+  background: var(--lc-surface);
+  color: var(--lc-ink);
+  font-size: 0.8rem;
+  font-weight: 650;
   cursor: pointer;
 }
 
@@ -198,7 +272,7 @@ dialog.lc-lightbox::backdrop {
 
 .lc-lightbox-body {
   overflow: auto;
-  max-height: calc(94vh - 54px);
+  max-height: calc(94vh - 56px);
   padding: 1rem;
   background: #ffffff;
 }

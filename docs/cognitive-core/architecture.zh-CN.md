@@ -6,6 +6,12 @@
 
 生产实现只有一个 Go `runtime.Engine`、一个 Agent Loop、一个 SQLite Store，复用已有 Evaluator、Maintenance Lease、Governor 和来源撤销/隐私清理机制。七个领域不是七个独立服务。
 
+<p align="center">
+  <img src="../assets/architecture/cognitive-experience-lifecycle.zh-CN.png" alt="Cognitive Core v1.0、受验经验闭环与 Host Lifecycle Governor 架构图" width="100%">
+</p>
+
+_关键源码锚点：四维上下文图谱 `internal/session/cognitive_graph.go:72-258` · 范围内召回 `internal/session/cognitive_graph.go:312-410` · 受验经验闭环 `internal/session/experience.go:177-437` · Host 独占 Governor `internal/cognition/governor.go:153-289` 与 `internal/cognition/governor.go:331-465`。_
+
 ```mermaid
 flowchart LR
   T[任务目标与 Task State] --> A[注意力：范围内有界召回]

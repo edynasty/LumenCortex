@@ -4,6 +4,12 @@ Workflow Contract 用来明确一项任务要完成什么、允许采取什么�
 
 它与 Cognitive Graph 分开管理：Graph 保存知识和关系；Workflow 约束当前任务的执行过程。
 
+<p align="center">
+  <img src="../assets/architecture/workflow-cognitive-dual-plane.zh-CN.png" alt="Workflow 合法性控制面与 Cognitive 有界认知面正交分离图" width="100%">
+</p>
+
+_关键实现锚点：Workflow 运行时与工具白名单 `internal/workflow/runtime.go:60-252` · 验收裁决 `internal/evaluator/evaluator.go:251-322` · 来源围栏 `internal/session/fences.go:60-136`。_
+
 ## Contract 包含什么
 
 - **Facts**：当前任务已确认的事实。

@@ -2,6 +2,12 @@
 
 LumenCortex is an autonomous coding runtime that can read files, edit a workspace, execute shell processes, talk to language servers, and call MCP tools. Safety therefore depends on multiple independent boundaries rather than one prompt instruction.
 
+<p align="center">
+  <img src="../assets/architecture/security-trust-isolation.png" alt="LumenCortex security, workspace trust, sandboxing, and isolation airgaps" width="100%">
+</p>
+
+_Verified source anchors: DT-08 UDS daemon `desktop/internal/backend/daemon.go:44-164` · Seatbelt/bwrap candidate sandbox `internal/evaluator/candidate_sandbox.go:223-339` · Cascading source fences `internal/session/fences.go:60-227` · Display-thought airgap `internal/session/display_thoughts.go:15-131` · External ACP boundary `internal/acpclient/launch.go:70-194`._
+
 ## Security layers
 
 ```text
