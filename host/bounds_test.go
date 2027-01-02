@@ -112,22 +112,34 @@ func TestAnotherEnginesWritesConvergeThroughAuthoritativeReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sb.Start(ctx, handle.ID, runtime.AgentOptions{Policy: "read-only"}); err != nil {
+	stopped, unsubscribe, err := b.SubscribeRuntimeEventsFiltered(ctx, handle.ID, "run.stopped", 4)
+	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	defer unsubscribe()
+	_, runID, err := sb.StartRun(ctx, handle.ID, runtime.AgentOptions{Policy: "read-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancelWait := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelWait()
 	for {
-		id, err := b.RunIdentity(ctx, handle.ID)
-		if err != nil {
-			t.Fatal(err)
+		select {
+		case ev, ok := <-stopped:
+			if !ok {
+				t.Fatal("b's event stream closed before run.stopped")
+			}
+			if ev.Type == "run.stopped" && ev.RunID == runID {
+				goto runStopped
+			}
+		case <-waitCtx.Done():
+			id, _ := b.RunIdentity(ctx, handle.ID)
+			t.Fatalf("b's run did not stop: %+v", id)
 		}
-		if id.Status == "completed" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("b's run did not complete: %+v", id)
-		}
-		time.Sleep(10 * time.Millisecond)
+	}
+runStopped:
+	if id, err := b.RunIdentity(ctx, handle.ID); err != nil || id.Status != "completed" {
+		t.Fatalf("b's final identity: %+v err=%v", id, err)
 	}
 
 	v := must[hostapi.SessionView](t)(h.client.GetSession(ctx, handle.ID))

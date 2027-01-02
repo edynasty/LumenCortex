@@ -24,7 +24,28 @@ func TestDurableHistoryAppliesOnceAndMatchesCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sub.Close()
-	h.settle(must[hostapi.CommandReceipt](t)(h.start(s.SessionID, "cmd-e")))
+	stopped, unsubscribe, err := h.engine.SubscribeRuntimeEventsFiltered(ctx, s.SessionID, "run.stopped", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
+	r := h.settle(must[hostapi.CommandReceipt](t)(h.start(s.SessionID, "cmd-e")))
+	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStop()
+	for {
+		select {
+		case ev, ok := <-stopped:
+			if !ok {
+				t.Fatal("runtime event stream closed before run.stopped")
+			}
+			if ev.Type == "run.stopped" && ev.RunID == r.RunID {
+				goto runStopped
+			}
+		case <-stopCtx.Done():
+			t.Fatal("timed out waiting for durable run.stopped")
+		}
+	}
+runStopped:
 
 	// The stream delivered at least one item, and every durable one is a catch-up signal, not state.
 	tracker := hostclient.NewTracker(func(string) bool { return true })

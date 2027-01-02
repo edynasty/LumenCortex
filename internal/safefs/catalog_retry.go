@@ -65,15 +65,34 @@ func RetryCatalogContention(ctx context.Context, attempt func() error) error {
 		}
 		until := b.until
 		b.mu.Unlock()
-		if d, ok := ctx.Deadline(); ok && d.Before(until) {
+		ctxBounded := false
+		if d, ok := ctx.Deadline(); ok && !d.After(until) {
 			until = d
+			ctxBounded = true
 		}
 		left := time.Until(until)
 		if left <= 0 {
+			if ctxBounded {
+				if done := ctx.Done(); done != nil {
+					<-done
+					return ctx.Err()
+				}
+				return context.DeadlineExceeded
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return e
+		}
+		// When ctx's deadline is the active bound and no shorter backoff fits
+		// before it, wait directly on ctx.Done rather than racing a separate
+		// timer against context's internal deadline goroutine.
+		if ctxBounded && delay >= left {
+			if done := ctx.Done(); done != nil {
+				<-done
+				return ctx.Err()
+			}
+			return context.DeadlineExceeded
 		}
 		pause := min(left, delay)
 		tm := time.NewTimer(pause)
@@ -83,7 +102,14 @@ func RetryCatalogContention(ctx context.Context, attempt func() error) error {
 			return ctx.Err()
 		case <-tm.C:
 		}
-		if time.Now().After(until) {
+		if !time.Now().Before(until) {
+			if ctxBounded {
+				if done := ctx.Done(); done != nil {
+					<-done
+					return ctx.Err()
+				}
+				return context.DeadlineExceeded
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
