@@ -2,17 +2,19 @@
 
 ## What LumenCortex is
 
-LumenCortex is a standalone persistent cognitive coding agent.
+LumenCortex is a standalone persistent cognitive coding agent built as a Go monorepo (Core at repo root, Wails Desktop under `desktop/`).
 
 It is not only an LLM wrapper, not only a workflow engine, and not only a graph-memory plugin. The runtime combines:
 
-- a durable cognitive graph,
-- bounded attention and working context,
-- a multi-turn coding Agent loop,
-- deterministic Workflow Contracts,
-- workspace tools, shell, LSP, MCP, and Subagents,
-- persistent resumable Sessions,
-- SQLite WAL storage,
+- a durable cognitive graph (`cognition_nodes` / `cognition_edges`),
+- candidate-specific context projection, `ContextEpoch` (`sessions.context_base_seq`), and `AnchorFold`,
+- a multi-turn coding Agent loop with display-thought isolation (`session_messages.reasoning_text`),
+- deterministic Workflow Contracts and verifiable delivery merge gates (ADR-0030),
+- Managed Bot Homes, persistent Goals, Watch/Sentinel, Routines, and Cards (ADR-0029),
+- Desktop Wails Host communicating strictly via the `lcx` UDS daemon (`DT-08`, `0 coreCalls`, Host API `1.25`),
+- external ACP harnesses (OMP, Antigravity, OpenCode; ADR-0028),
+- workspace tools, sandboxed shell/checks, LSP, MCP, DAP, persistent Eval, and Subagents,
+- SQLite WAL storage (schema `0001`–`0056`),
 - evidence-driven validation.
 
 The central design goal is to allow long coding tasks to retain useful knowledge without replaying the entire history into every model request.
@@ -164,14 +166,13 @@ The canonical workspace state is:
 └── mcp.json          optional
 ```
 
-SQLite stores:
+SQLite (`0001`–`0056`, built without SQLite `fts5`) stores:
 
-- graph nodes/edges,
-- Cognitive Git commits/refs,
-- Sessions/messages/steps,
-- Workflow snapshots through Session metadata,
-- runtime journal,
-- symbols and FTS5 documents.
+- `cognition_nodes` / `cognition_edges` / `cognition_candidates` / `cognition_observations` / `cognition_applications` / `cognition_proposals` / `cognition_decisions`,
+- Sessions (incl. `context_base_seq`, `harness`), messages (incl. display-only `reasoning_text`), and `agent_steps`,
+- `request_envelopes`, `source_fences`, `session_context_marks`, `artifacts`, `derived_origins`, `task_states`, and `check_approvals`,
+- Managed Bot Homes, Goals, Routines, Sentinel cards, and notification deliveries (`bot_*`, `goals*`, `routines*`, `sentinel_*`, `notification_*`),
+- Verifiable delegation ledgers (`bot_work_orders`, `bot_delegation_envelopes`, `bot_dispatches`, `dispatch_tickets`, `bot_dispatch_merges`, `bot_roster_seats`, `worker_messages`).
 
 ## Current boundaries
 
@@ -179,13 +180,11 @@ Implemented architecture should not be confused with future target architecture.
 
 Not yet represented as complete:
 
-- mandatory real Git worktree isolation for every Agent run; Go supports explicit session worktrees and safe handoff/apply,
+- mandatory real Git worktree isolation for every Agent run; Go supports explicit session worktrees and verified CAS delivery refs,
 - whole-run rollback after arbitrary local-session shell mutations,
-- ANN/vector-index acceleration; Node already has an optional exact-cosine + RRF Hybrid embedding baseline,
-- vision/browser tooling,
-- automatic graph GC/hot-warm-cold tiers,
-- full editor-grade TUI UX,
-- production-calibrated adaptive cognitive control; Decision Layer, framework-owned Think routing, ordered Category model chains, and circuit-breaker baselines are implemented,
-- automatic Governor plan application and production policy calibration; opt-in post-Agent scheduling with persistent pending plans is implemented.
+- vector/embedding retrieval and separate physical cold storage tiers,
+- vision/browser automation,
+- ADR-0029 Slices 5–6,
+- autonomous Curator/Epoch governance (`causal_benefit_unmeasured`).
 
 Use [Standalone readiness](standalone-readiness.md) for the current evidence gate.

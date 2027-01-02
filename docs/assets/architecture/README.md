@@ -4,10 +4,10 @@ This directory contains the reader-facing architecture diagrams used by the READ
 
 ## Files
 
-- `system-architecture.png` — Go production runtime, cognitive plane, editing/execution, integrations, and persistence.
-- `agent-execution-flow.png` — Agent lifecycle from goal/resume through tools, workflow gates, persistence, and completion.
-- `workflow-cognitive-dual-plane.png` — Workflow legality/proof responsibilities versus Cognitive memory/attention responsibilities.
-- `persistence-data-flow.png` — durable runtime/cognitive state, SQLite WAL tables, and restart/resume flow.
+- `system-architecture.png` — 2027-01 Go monorepo: Entry Surface (CLI/Desktop `DT-08`/ACP/External Harnesses), Control & Autonomy (`Host API 1.25`, ADR-0029/0030), Context & Cognition (`ContextEpoch`, `AnchorFold`, `cognition_*`), Execution & Editing, Runtime Integrations, and SQLite WAL `0001`–`0056`.
+- `agent-execution-flow.png` — Go runtime loop: Session/`ContextEpoch`/gate load, candidate projection (`send.go`), envelope admission (`envelope.go`), provider streaming with display-thought isolation, tool execution, and Evaluator Guard/Acceptance completion gating.
+- `workflow-cognitive-dual-plane.png` — Workflow & verifiable merge gates (authority, leases, blind review, Evaluator checks) versus Cognitive & context plane (scoped evidence, `cognition_*`, budgeted projection).
+- `persistence-data-flow.png` — SQLite WAL schema `0001`–`0056` table groups, display-thought isolation, managed Git worktrees and CAS delivery refs, and planned vector/cold-storage extensions.
 
 ## Maintenance model
 

@@ -8,7 +8,7 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 
 - [系统介绍](system-overview.zh-CN.md)
 - [总体架构](architecture.zh-CN.md)
-- [架构图](architecture-diagrams.zh-CN.md)
+- [架构图](architecture-diagrams.zh-CN.md)（已按 `2027-01-02` Go 单仓库基线更新：`Host API 1.25`、SQLite Schema `0001`–`0056`）
 - [Agent 执行流程](execution-flow.zh-CN.md)
 - [Agent Runtime](agent-runtime.zh-CN.md)
 - [Go Runtime 和迁移历史](go-runtime-migration.zh-CN.md)
@@ -42,6 +42,7 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 - [数据模型](data-model.zh-CN.md)
 - [架构决策记录 ADR](adr/README.zh-CN.md) · [English](adr/README.md)
 - [产品与架构设计推理语料](design-reasoning/README.zh-CN.md) · [English](design-reasoning/README.md)（含 [DR-0001：从 Agent/Bot/Role 概念消歧到受托主体、有限工单与可验证合流架构](design-reasoning/0001-bot-harness-swarm-continuum.zh-CN.md) 及 [`0001.forks.jsonl`](design-reasoning/0001.forks.jsonl)）
+- [脱敏项目聊天记录归档](chat-archives/README.zh-CN.md) · [English](chat-archives/README.md)（按月分卷、剔除工具大包与隐藏思考的 OMP/Antigravity/Paseo 脱敏对话记录）
 - [LumenCortex 实现原则](implementation-principles.zh-CN.md) · [English](implementation-principles.md)
 - [实施与审查报告目录](reports/README.zh-CN.md) · [English](reports/README.md)
 
@@ -67,6 +68,6 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 6. **认知治理**：分析、确定性规划和验证只读，模型 Curator 停用。宿主可以另行[提交受限生命周期变更](../runtime/cognitive_lifecycle.go)，须核对归属和修订号；并非模型自主执行整份计划。
 7. **物理存储分层和垃圾回收**：已有冷热标记不代表已经建立独立物理存储。
 8. **Linux 和 Desktop 发布门槛**：真实 Linux DAP、主机/VM cgroup 与 UID Broker、Wails 原生交互需要各自的验证。
-9. **扩展 Cognitive Core**：Scope / Time / Evidence 和 Experience Learning 的扩展实现曾在独立候选分支开发，未合并前不能算作 main 已有能力。
+9. **Host API 与线协议**：[Host API 1.25 与 Daemon 线协议 1.0](../hostapi/version.go) 彼此独立；Cognitive Core v1.0 与 ADR-0030 Slice A–E 已合入 `main`，但长期自主学习收益仍为 `causal_benefit_unmeasured`。
 
 历史 Node.js 功能只能作为历史资料，不能写成当前 Go 生产能力。

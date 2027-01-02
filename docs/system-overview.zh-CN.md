@@ -20,7 +20,15 @@ LumenCortex 是一个面向长时间软件开发任务的认知型 Coding Agent�
 
 ### Host / Desktop
 
-Host 提供模型、凭据、工作区和系统资源。Desktop 提供用户交互界面。Core API 存在不代表每个 Desktop 版本都已接入。
+Desktop Wails 宿主（`desktop/`）通过外部托管的 `lcx` UDS 守护进程与 Core 通信（`DT-08`，`0 coreCalls`，Host API `1.25` / 线协议 `1.0`），并接入外部 ACP 引擎（OMP、Antigravity、OpenCode；ADR-0028）。
+
+### 受管 Bot 与可验证委托
+
+Core 提供受管 Bot Home、持久化 Goal、Watch/Sentinel、Routine 与待决卡片（ADR-0029，切片 1–4 已验证），以及基于隔离候选提交验证、独立盲审与 CAS 交付合流门禁的可验证委托（ADR-0030 Slice A–E 与 Desktop UI 已合入 `main`）。
+
+### 存储与隔离
+
+SQLite WAL（Schema `0001`–`0056`，不含 SQLite `fts5` 模块）持久保存 `sessions`（含 `context_base_seq`）、隔离的展示思考列 `session_messages.reasoning_text`、`request_envelopes` / `source_fences` / `session_context_marks`、`bot_*` / `goals*` / `sentinel_*` / `notification_*`、`bot_work_orders` / `bot_dispatch_*` / `dispatch_tickets` / `bot_roster_seats` 与 `cognition_*`。
 
 ## 核心原则
 

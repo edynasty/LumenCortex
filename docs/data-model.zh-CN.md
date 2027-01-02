@@ -85,6 +85,10 @@ $$
 
 `AdmitRequest` 先按当前 Run 和原租约检查可用请求次数 $R_{req}^{free}$。$n$ 是实际需要回退的图片数，另留一次 `PurposeMain`；原生多模态直送或无图时 $n=0$。不足则在发送前整组拒绝，不先消费部分图片。串行逐请求记账，不重复预扣，未知停止。工具消息同事务冻结 `session_messages.tool_image_digests`，像素只存于 Run。主请求按实际投影保留直送图 `att:` 与代述 `caption:` 引用。`SettleVisionCaption` 用 `artifacts.kind='vision_caption'` 和附件来源边；`rawSourcesFenced` 与折叠读取都查传递撤回。`window.Estimate(visionReq.Messages)` 为本地单位，非实际计费 Token。
 
+## ContextEpoch 起始序号（格式 56）
+
+[`0056_context_base_seq.sql`](../internal/migrate/sql/0056_context_base_seq.sql) 新增可空列 `sessions.context_base_seq INTEGER NULL CHECK(context_base_seq>=0)`，记录 `ContextEpoch` 可复用状态头的包含式消息下界，用于区分有效的版本 `0` 基线与未初始化或已失效的旧记录（`NULL`）。`Store.AppendAnchoredAnswer` 在提交已采纳答复的同一事务内写入新版本与答复序号；只要任意行存在非 `NULL` 的 `context_base_seq`（包括 `0`），`0056_context_base_seq.down.sql` 即拒绝降级。
+
 ## 主要数据
 
 | 数据 | 用途 |

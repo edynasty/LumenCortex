@@ -145,4 +145,4 @@ $$
 
 | 编号 | 主题 | 核心推理与二次证伪主线 | 配套分叉数据 | 状态 |
 |---|---|---|---|---|
-| [DR-0001](0001-bot-harness-swarm-continuum.zh-CN.md) | 从 Agent/Bot/Role 消歧到可验证委托 | 第 1–6 轮：稀疏注意力、控制席位与有界变通；第 7 轮：用源码和状态机反例推翻子库、跨树锁、全局看板、直接向检出发布和静态预算预划拨。 | [`0001.forks.jsonl`](0001.forks.jsonl) · 8 个分叉，语料 v2，种子期 `split="test"` | 已有底座：ADR-0009/0019/0027/0029。[ADR-0030 v2.2](../adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) **Proposed**，各片均**计划中**：A 人工授权的单张原生工单；B 交付发布与显式工作区应用；C 委托与预算；D 多槽；E 工位、认知、盲审与 vision。Schema `0051`–`0055`、Host `1.21`–`1.25` 按片递进，合计新增 3 张业务表。 |
+| [DR-0001](0001-bot-harness-swarm-continuum.zh-CN.md) | 从 Agent/Bot/Role 消歧到可验证委托 | 第 1–6 轮：稀疏注意力、控制席位与有界变通；第 7 轮：用源码和状态机反例推翻子库、跨树锁、全局看板、直接向检出发布和静态预算预划拨。 | [`0001.forks.jsonl`](0001.forks.jsonl) · 8 个分叉，语料 v2，种子期 `split="test"` | 已有底座：ADR-0009/0019/0027/0029。[ADR-0030 v2.2](../adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) Slice A–E（Schema `0051`–`0055`、Host API `1.21`–`1.25`）及 Desktop Muse/Agents 交付界面均已在 `main` **实现并验证**。 |

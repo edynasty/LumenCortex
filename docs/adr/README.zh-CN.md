@@ -34,13 +34,13 @@ ADR 用来记录重要架构决定、选择原因和长期约束。英文文件�
 | 0020 | Agent 工作笔记本 | [中文](0020-agent-notebook.zh-CN.md) |
 | 0021 | Capability Registry 和 MCP 生命周期 | [中文](0021-capability-registry-and-mcp-lifecycle.zh-CN.md) |
 | 0022 | 可观察、可控制的执行平台 | [中文](0022-cognitive-execution-platform.zh-CN.md) |
-| 0023 | 统一认知生命周期与实际应用证据（候选） | [中文](0023-unified-cognitive-lifecycle.zh-CN.md) |
-| 0024 | 候选级上下文确定性投影、因果修复下界与精确预算守卫（候选实施） | [中文](0024-candidate-context-projection-and-budget-guards.zh-CN.md) |
+| 0023 | 统一认知生命周期与实际应用证据（已合入 `main`；`causal_benefit_unmeasured`） | [中文](0023-unified-cognitive-lifecycle.zh-CN.md) |
+| 0024 | 候选级上下文确定性投影、因果修复下界与精确预算守卫（已合入 `main`，含 `ContextEpoch` 迁移 `0056` `sessions.context_base_seq`） | [中文](0024-candidate-context-projection-and-budget-guards.zh-CN.md) |
 | 0025 | 子 Agent 的启动、恢复与结果交付（架构方向已接受，实施另行验收） | [中文](0025-subagent-recovery-contract.zh-CN.md) |
 | 0026 | Host Platform 与稳定 Host 契约 v1（已授权 HP-P0/HP-P1，实施另行验收） | [中文](0026-host-platform-and-stable-host-contract.zh-CN.md) |
 | 0027 | AnchorFold + Light 上下文架构（已接受；切片 1–3 已实现、已验证；MoveLight 默认关闭） | [中文](0027-anchorfold-light-context-architecture.zh-CN.md) |
 | 0028 | 外部 ACP 引擎由 Core 托管 | [中文](0028-external-acp-harnesses.zh-CN.md) |
 | 0029 | 受管 Bot Home、持久化 Goal 与持续执行（接受架构契约，切片 1–4 已验证，切片 5–6 计划中） | [中文](0029-managed-bots-and-continuous-goals.zh-CN.md) |
-| 0030 | 可验证工程交付、交付引用 CAS 发布与显式工作区应用、委托预算及多槽协作（v2.2，Proposed；增量修订 0019/0029，A–E 均计划中，Schema `0051`–`0055`、Host API `1.21`–`1.25` 分片演进） | [中文](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) |
+| 0030 | 可验证工程交付、交付引用 CAS 发布与显式工作区应用、委托预算及多槽协作（v2.2，已接受/已实现：Slice A–E 及 Desktop UI 已合入 `main`，Schema `0051`–`0055`、Host API `1.21`–`1.25`） | [中文](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) |
 
 模板：[ADR 中文模板](0000-template.zh-CN.md)。新增 ADR 使用下一个编号；取代旧决策时必须双向链接。普通 Bug 修复不需要 ADR。

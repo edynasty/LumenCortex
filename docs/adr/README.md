@@ -44,7 +44,8 @@ Use [0000-template.md](0000-template.md) as the starting point.
 - [0026 — Host Platform and the Stable Host Contract v1](0026-host-platform-and-stable-host-contract.md) (HP-P0/HP-P1 authorized; implementation reviewed separately)
 - [0027 — AnchorFold + Light context architecture](0027-anchorfold-light-context-architecture.md) (Accepted; Slices 1–3 Implemented / Validated; MoveLight opt-in)
 - [0028 — External ACP harnesses are Core run executors](0028-external-acp-harnesses.md)
-- [0029 — Managed Bot Homes, durable Goals and continuous execution](0029-managed-bots-and-continuous-goals.md) (contract; implementation validated per slice)
+- [0029 — Managed Bot Homes, durable Goals and continuous execution](0029-managed-bots-and-continuous-goals.md) (contract; Slices 1–4 implemented and validated, Slices 5–6 planned)
+- [0030 — Verifiable engineering delivery, delivery-ref CAS publication vs. explicit checkout application, delegated budgets and multi-slot collaboration](0030-verifiable-delegation-seats-and-merge-gates.md) (v2.2, Accepted / Implemented: Slices A–E & Desktop UI on `main`; Schema `0051`–`0055`, Host API `1.21`–`1.25`)
 
 - [0001 — Go runtime migration](0001-go-runtime-migration.md)
 - [0002 — Bounded-memory runtime invariants](0002-bounded-memory-runtime.md)
@@ -59,12 +60,11 @@ Use [0000-template.md](0000-template.md) as the starting point.
 - [0011 — OMP session import](0011-omp-session-import.md)
 - [0012 — Core plugin platform and session import sources](0012-core-plugin-platform.md)
 - [0013 — Project inputs and workspace trust](0013-project-inputs-and-workspace-trust.md)
-- [0023 — Unified cognitive lifecycle and observed application](0023-unified-cognitive-lifecycle.md) (accepted in the isolated candidate; not merge/release approval)
-- [0024 — Candidate-specific context projection, causal repair floors, and deterministic budget guards](0024-candidate-context-projection-and-budget-guards.md) (accepted for implementation in isolated candidate; merge/release approval remains with Owner)
+- [0023 — Unified cognitive lifecycle and observed application](0023-unified-cognitive-lifecycle.md) (merged into `main`; `causal_benefit_unmeasured`)
+- [0024 — Candidate-specific context projection, causal repair floors, and deterministic budget guards](0024-candidate-context-projection-and-budget-guards.md) (implemented on `main`, incl. `ContextEpoch` migration `0056` `sessions.context_base_seq`)
 
 ## Proposed decisions
 
 - [0014 — Per-call approval for a tool call above the run's ceiling](0014-per-call-approval-above-the-ceiling.md)
 - [0019 — Execution runtime: tool timeouts, run deadlines, background jobs, timers, diagnostics](0019-execution-runtime.md)
 - [0020 — The agent's working notebook](0020-agent-notebook.md)
-- [0030 — Verifiable engineering delivery, delivery-ref CAS publication vs. explicit checkout application, delegated budgets and multi-slot collaboration](0030-verifiable-delegation-seats-and-merge-gates.md) (v2.2, Proposed amendment to 0019/0029; A–E all Planned, each with its own Schema `0051`–`0055` and Host API Minor `1.21`–`1.25`)

@@ -1,38 +1,34 @@
 flowchart LR
-  classDef wf fill:#eef2ff,stroke:#6366f1,color:#312e81,stroke-width:1.5px
-  classDef cog fill:#ecfeff,stroke:#0891b2,color:#164e63,stroke-width:1.5px
-  classDef exec fill:#f0fdf4,stroke:#16a34a,color:#14532d,stroke-width:1.5px
-  classDef store fill:#faf5ff,stroke:#9333ea,color:#581c87,stroke-width:1.5px
+  classDef wf fill:#eef2ff,stroke:#6366f1,color:#312e81,stroke-width:1.5px,font-size:18px
+  classDef cog fill:#ecfeff,stroke:#0891b2,color:#164e63,stroke-width:1.5px,font-size:18px
+  classDef exec fill:#f0fdf4,stroke:#16a34a,color:#14532d,stroke-width:1.5px,font-size:18px
+  classDef store fill:#faf5ff,stroke:#9333ea,color:#581c87,stroke-width:1.5px,font-size:18px
 
-  GOAL["Goal"]:::exec --> AGENT["Agent Loop"]:::exec
+  GOAL["Goal / Dispatch Order"]:::exec --> AGENT["Agent Loop &<br/>Run Supervisor"]:::exec
 
-  subgraph WF["Workflow Control Plane — what is legal / proven?"]
-    FACTS["Facts"]:::wf --> ACTION["Current Action"]:::wf
-    ACTION --> ROUTE["Route"]:::wf
-    ACTION --> ALLOW["Allowed Tools"]:::wf
-    OUT["Tool Outcomes"]:::wf --> FACTS
-    GATE["Condition / Human Gate"]:::wf --> ACTION
+  subgraph WF["Workflow & Verifiable Merge Gates — what is legal / proven?"]
+    AUTH["Authority · Leases ·<br/>Budget Reservations"]:::wf --> ALLOW["Allowed Tools &<br/>Write Paths"]:::wf
+    GATES["Evaluator · Guard &<br/>Acceptance Checks"]:::wf --> CERT["Verified Delivery<br/>& CAS Merge Gate"]:::wf
+    REVIEW["Blind Review Verdict<br/>(isolated context)"]:::wf --> CERT
+    GATES --> FACTS["Deterministic Facts<br/>& Approval Gates"]:::wf
   end
 
-  subgraph COG["Cognitive Control Plane — what should be remembered / attended?"]
-    EVID["Evidence"]:::cog --> GRAPH["Context Graph"]:::store
-    BELIEF["Belief / Hypothesis"]:::cog --> GRAPH
-    GRAPH --> RET["Retrieval"]:::cog
-    RET --> LIGHT["Attention Light"]:::cog
-    LIGHT --> ACTIVE["Active Subgraph"]:::cog
-    ACTIVE --> PROMOTE["Promotion / Drill-down"]:::cog
-    PROMOTE --> GRAPH
+  subgraph COG["Cognitive & Context Plane — what is remembered / attended?"]
+    EVID["Scoped Evidence &<br/>Provenance Fences"]:::cog --> GRAPH["Context Graph &<br/>Verified Experience"]:::store
+    GRAPH --> RET["Scoped Knowledge & Raw Recall<br/>Workspace / LSP Search · Light"]:::cog
+    RET --> PROJ["AnchorFold + ContextEpoch<br/>Budgeted Projection"]:::cog
+    GOV["Host Lifecycle Governor<br/>(revision-checked)"]:::wf <--> GRAPH
   end
 
-  AGENT --> ACTION
-  ACTION --> AGENT
-  AGENT --> ACTIVE
-  ACTIVE --> AGENT
-  ALLOW --> EXEC["Tool Execution"]:::exec
+  AGENT --> ALLOW
+  ALLOW --> EXEC["Isolated Worktree &<br/>Tool Execution"]:::exec
   AGENT --> EXEC
-  EXEC --> OUT
+  EXEC --> GATES
   EXEC --> EVID
-  GATE --> AGENT
+  PROJ --> AGENT
+  AGENT --> PROJ
+  FACTS --> AGENT
+  CERT --> EXEC
 
-  NOTE["Workflow never replaces cognition.<br/>Cognition never overrides workflow legality."]:::store
-  WF --- NOTE --- COG
+  INV["Workflow & Merge Gates never rely on model claims.<br/>Display thoughts & cognition never bypass fences or checks."]:::store
+  WF --- INV --- COG

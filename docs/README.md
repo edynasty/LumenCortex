@@ -8,7 +8,7 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 
 - [System overview (English)](system-overview.md) · [中文](system-overview.zh-CN.md)
 - [Architecture (English)](architecture.md) · [中文](architecture.zh-CN.md) — the English page records v0.6 design history. The [Harness capability matrix](harness/capabilities.md) is a dated overview.
-- [Architecture diagrams (English)](architecture-diagrams.md) · [中文](architecture-diagrams.zh-CN.md) — historical topology; not the current request builder.
+- [Architecture diagrams (English)](architecture-diagrams.md) · [中文](architecture-diagrams.zh-CN.md) — updated for the `2027-01-02` Go monorepo baseline (`Host API 1.25`, SQLite schema `0001`–`0056`).
 - [Agent execution flow (English)](execution-flow.md) · [中文](execution-flow.zh-CN.md) — the English page is a historical design record; Go source and tests are authoritative.
 - [Agent runtime (English)](agent-runtime.md) · [中文](agent-runtime.zh-CN.md) — the English v0.6 loop is historical.
 - [Go runtime migration (English)](go-runtime-migration.md) · [中文](go-runtime-migration.zh-CN.md)
@@ -42,6 +42,7 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 - [Data model (English)](data-model.md) · [中文](data-model.zh-CN.md)
 - [Architecture Decision Records](adr/README.md) · [中文](adr/README.zh-CN.md)
 - [Open Product Design Reasoning Corpus](design-reasoning/README.md) · [中文](design-reasoning/README.zh-CN.md) (including [DR-0001: From Agent/Bot/Role Disambiguation to Trusted Principals, Bounded Work Orders, and Verifiable Merge Gates](design-reasoning/0001-bot-harness-swarm-continuum.md) and [`0001.forks.jsonl`](design-reasoning/0001.forks.jsonl))
+- [Sanitized Project Chat Archives](chat-archives/README.md) · [中文](chat-archives/README.zh-CN.md) — monthly tool-stripped, redacted OMP/Antigravity/Paseo conversation logs.
 - [Implementation principles](implementation-principles.md) · [中文](implementation-principles.zh-CN.md)
 - [Implementation/review reports](reports/README.md) · [中文](reports/README.zh-CN.md)
 
@@ -69,6 +70,6 @@ The [Cognitive Core capability matrix](cognitive-core/capabilities.md) and [Harn
 6. **Graph governance** — Analysis, deterministic planning and validation are read-only. The model Curator is disabled. [Host-selected lifecycle changes](../runtime/cognitive_lifecycle.go) are a separate, revision-checked write path, not autonomous application of a plan.
 7. **Physical storage tiers and GC** — hot/warm/cold metadata exists, but separate physical stores and destructive cognitive garbage collection are not claimed.
 8. **Linux and Desktop release gates** — real Linux DAP, host/VM cgroup and UID Broker, and native interactive Wails acceptance require their own platform evidence.
-9. **Host Platform & Daemon integration** — [Host API and wire versions](../hostapi/version.go) differ. Historical consumer and daemon records in [Validation](validation.md) do not establish live compatibility for a later pair.
+9. **Host Platform & Daemon integration** — [Host API 1.25 and daemon wire 1.0](../hostapi/version.go) are distinct versions. Check negotiated API capabilities and scoped receipts in [Validation](validation.md) rather than inferring compatibility from a version number.
 
 Historical Node.js capabilities and pre-RC3 `208ad6b` snapshots may be described in historical design documents, but they must not be presented as current Go Core 2.0 production authority.

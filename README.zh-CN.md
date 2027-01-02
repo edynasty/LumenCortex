@@ -24,19 +24,18 @@ LumenCortex 是拥有自身认知架构的 Coding Agent Harness，不绑定单�
 
 ## 当前源码与发布基线
 
-快照：**2026-11-16**。已核实的 GitHub main 为 `00344b5`，Go Harness 代码基线仍为 `208ad6b`。本工作树是 **Cognitive Core v1.0 独立整合候选**，`integ/cognitive-core-v1-20261116` 基于 `8c30f75`，不是 main 或 Release。精确提交和验证见[整合报告](docs/reports/FINAL_COGNITIVE_CORE_V1_REPORT.zh-CN.md)。认知能力版本、Go Engine 标识、Core Tag 和 Desktop 依赖是不同版本面。
-
-候选包含 Astra、Fable、Carbon、Opus 修复。[Finding Ledger](docs/cognitive-core/finding-ledger.md)区分各轮实施、自验和独立复核证据，历史报告保持不变。本轮不实施 Context Space，不新增 Migration 0018。
+快照：**2027-01-02**。LumenCortex 已统一为单仓库结构，根目录为 Go Core（`github.com/edynasty/LumenCortex`），`desktop/` 为 Wails 桌面端子模块。
 
 | 范围 | 当前基线 |
 |---|---|
-| Go Runtime 代码基线 | `208ad6b`，Agent Harness Core 已合入 `main`。 |
-| 最新 Core Release Tag | `v0.1.4`，Commit `42ee234`，早于当前 `main`。 |
-| 本源码树的 Go Engine 标识 | `0.4.1-preview`（`runtime.GoRuntimePreviewVersion`），这不是新的 Git Release Tag。 |
-| Desktop `main` | `4a6c2f3`。 |
-| Desktop Core 依赖 | `v0.1.4`，尚未升级到包含 Core `208ad6b` 的新 Release。 |
+| 最新已发布 Core Release Tag | `v0.4.1` |
+| 最新已发布 Desktop Release Tag | `desktop/v0.4.1` |
+| `main` 上的 Go Engine 标识 | `0.4.1-preview`（`runtime.GoRuntimePreviewVersion`） |
+| `main` 上的 Desktop 版本 | `0.4.1`（`desktop/wails.json`，开发期通过 `replace => ../` 关联本地 Core；遵守 `DT-08`，经 `lcx` UDS 通信，`0 coreCalls`） |
+| Host API / Daemon 线协议 | Host API `1.25`（`hostapi.APIVersion`）/ Daemon 线协议 `1.0` |
+| SQLite 工作区 Schema | `0001`–`0056`（`0056_context_base_seq.sql`） |
 
-Go Runtime 代码基线 `208ad6b` 新于 `v0.1.4`，目前尚未打新的 SemVer Tag；后续纯文档提交不会改变该代码基线。不能把 `v0.1.4` 模块等同于当前 `main`。Desktop 必须在 Core 发布新的精确版本后再升级依赖。
+`v0.4.1` 与 `desktop/v0.4.1` 为不可变发行标签；当前 `main` 已包含 `0.4.1` 之后的提交（ADR-0030 可验证委托 Slice A–E、Desktop Muse/Agents 交付 UI，以及 `ContextEpoch` 迁移 `0056`）。具体验证范围与平台门禁见[验证记录](docs/validation.zh-CN.md)与[独立运行状态](docs/standalone-readiness.zh-CN.md)。
 
 ## Runtime 决策：只使用 Go
 
@@ -46,17 +45,25 @@ Core 只使用 Go Runtime。已移除的 Node.js 原型可从 Git 历史查看�
 
 独立 CLI、ACP 服务和 Desktop 随附的守护进程统一使用 `cmd/lcx` 入口。`main` 的预览构建不等于已打标签的发行版。
 
-## Core 当前能力
+## Core 与 Desktop 当前能力
 
-当前 Core `main` 包含 `208ad6b` 的 Go Agent Harness 代码基线。
+当前 `main` 统一包含 Go Agent Harness、Desktop Wails Host、Cognitive Core、受管 Bot/Goal 以及可验证委托能力。
 
 ### Agent 执行与工作流
 
 - 多轮 Agent 执行、Provider Adapter、持久化 Session、恢复、取消和 Run 生命周期管理。
+- 候选级确定性上下文投影、`ContextEpoch`（`sessions.context_base_seq`）、大体积门禁反馈锚定与 `AnchorFold`（[ADR-0024](docs/adr/0024-candidate-context-projection-and-budget-guards.zh-CN.md)、[ADR-0027](docs/adr/0027-anchorfold-light-context-architecture.zh-CN.md)）。
 - Workspace 文件读取、搜索、写入、精确替换和经过校验的多文件 Patch。
 - Workflow Contract：Facts、Actions、Routes、Outcomes、Gates、审批和交付验证。
-- 工具权限、Workspace Trust、有界 Shell 输出和托管进程生命周期。
+- 工具权限、Workspace Trust、有界 Shell 输出、沙箱化校验检查（`bwrap` / Seatbelt）和托管进程生命周期。
 - 支持 stdio、Streamable HTTP、SSE 的 MCP，LSP 导航、诊断与受保护的符号 Rename、Skills、Subagents 和并行 Session。
+- 展示思考隔离：已采纳答复的可见思考摘要仅写入 `session_messages.reasoning_text` 供历史查看，绝不回填后续模型请求、压缩、重放或恢复输入。
+
+### 受管 Bot、Goal 与可验证委托
+
+- **受管 Bot Home、Goal、Watch/Sentinel、Routine 与待决卡片**（[ADR-0029](docs/adr/0029-managed-bots-and-continuous-goals.zh-CN.md)）：切片 1–4 已在 `main` 实现并验证，切片 5–6 计划中。
+- **可验证委托、多槽批次、工位（Seats）、独立盲审与交付合流门禁**（[ADR-0030](docs/adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)）：Slice A–E（`0051`–`0055`，Host API `1.21`–`1.25`）及 Desktop Muse/Agents 交付界面已在 `main` 实现并验证。
+- **Desktop Wails 宿主（`desktop/`）**：严格经外部托管的 `lcx` UDS 守护进程与 Core 通信（`DT-08`，`0 coreCalls`）。
 
 ### 编辑与代码智能
 
@@ -74,11 +81,10 @@ Core 只使用 Go Runtime。已移除的 Node.js 原型可从 Git 历史查看�
 
 ### 认知运行时
 
-- main `00344b5` 已有 Context Graph、Notes/Recall、Attention Light 和只读 Governor 基础。
-- **本候选**统一范围、时间、证据、信念版本和依赖，提供任务相关召回与证据判断；未知、冲突、过期信息不会冒充事实。
-- 启用认知的 Agent 可显式提案、召回、采纳和应用 **Verified Procedural Macro（受验程序化宏）**。真实工具执行与应用结束时的检查形成反馈；重启补结算、不重放工具。Experience 没有自动开局索引，不是通用语义学习。
-- 宿主通过 Governor 事务管理逻辑冷热层、等价证据归并、重要记忆保留、归档、恢复和撤销。原生 belief/negative/abstraction 创建及容量维护仍是宿主 SDK 操作，不是自动 Agent 写入。模型 Curator 和自主 Epoch 仍禁用。
-- `EnableCognition` 显式启用认知，有界自动模型维护还需另选 `CognitionOptions.Auto`。V-D1 有意保留“单个已有消费者撤回/删除使共享经验不可用”，V-002/V-003 失败关闭限制也保留。**工程验证不证明长期自主学习收益**，效用仍为 `causal_benefit_unmeasured`。详见[能力/生产入口矩阵](docs/cognitive-core/capabilities.zh-CN.md)。
+- Cognitive Core v1.0 已合入 `main`：持久化 Context Graph（`cognition_nodes` / `cognition_edges`）、统一范围/时间/证据/信念版本建模、任务相关召回与证据判断；未知、冲突、过期信息不会冒充事实。
+- 启用认知的 Agent 可显式提案、召回、采纳和应用基于真实工具执行与检查结果的**受验经验（Verified Experience）**；重启补结算、不重放工具。
+- 宿主通过 Governor 事务管理逻辑冷热层、等价证据归并、重要记忆保留、归档、恢复和撤销（带修订号校验）。模型 Curator 和自主 Epoch 仍禁用。
+- **工程验证不证明长期自主学习收益**，效用仍为 `causal_benefit_unmeasured`。详见[能力/生产入口矩阵](docs/cognitive-core/capabilities.zh-CN.md)与 [Finding Ledger](docs/cognitive-core/finding-ledger.md)。
 
 ### 扩展接口
 
@@ -134,14 +140,17 @@ ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执�
 
 ## 开发与验证
 
-正式生产验收使用 Go 测试和 Go Runtime 证据：
+独立验证 Core 与 Desktop（`GOWORK=off CGO_ENABLED=1 GOFLAGS=`）：
 
 ```bash
-go test ./...
-go vet ./...
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+scripts/test.sh --affected
+go vet ./... && go build ./...
+desktop/scripts/test.sh --affected
+(cd desktop && go vet ./...)
 ```
 
-Node.js 用于 Desktop 前端和 Mermaid 图表生成，运行 Core 无需安装。
+Node.js（22+）用于 Desktop 前端构建和 Mermaid 图表渲染，运行 Core 无需安装。
 
 ## 文档
 
@@ -174,17 +183,18 @@ Node.js 用于 Desktop 前端和 Mermaid 图表生成，运行 Core 无需安装
 - [Go Provider 配置](docs/go-provider.md)
 - [Plugin 与 MCP 模板](docs/plugins-mcp-templates.md)
 - [架构决策记录（中文）](docs/adr/README.zh-CN.md) · [English](docs/adr/README.md)
+- [开放产品设计推理语料（中文）](docs/design-reasoning/README.zh-CN.md) · [English](docs/design-reasoning/README.md)
+- [脱敏项目聊天记录归档（中文）](docs/chat-archives/README.zh-CN.md) · [English](docs/chat-archives/README.md)
 - [LumenCortex 实现原则](docs/implementation-principles.zh-CN.md) · [English](docs/implementation-principles.md)
 - [实施与审查报告目录](docs/reports/README.zh-CN.md) · [English](docs/reports/README.md)
 
 ## 当前发布边界
 
-- Core `main` 中的 Go Runtime 代码基线为 `208ad6b`；仓库最新已发布 Core Tag 仍是 `v0.1.4`。
-- Desktop 仍固定依赖 Core `v0.1.4`；精确依赖升级和原生 Wails 验收尚未完成。
-- 如果声明 Linux 支持，仍需完成 Linux DAP、cgroup 和 UID Broker 主机/VM 验收。
-- 扩展 Cognitive Core 候选尚未进入当前 `main`，见 [Cognitive Core 状态](docs/cognitive-core/README.md)。
-- Harness Evolution 后续工作和 Desktop 验收必须按准确分支、Core Tag 和 Desktop 依赖判断，见 [Harness 状态](docs/harness/README.md)。
-- 不宣称已提供 Vision/Browser 自动化、本地 Session 任意 Shell 变更的全流程回滚，或生产级自主认知治理。
+- 最新已发布标签为 Core `v0.4.1` 与 Desktop `desktop/v0.4.1`；`main` 后续提交（ADR-0030 Slice A–E、Desktop 交付 UI、`ContextEpoch` 迁移 `0056`）尚未打新的 SemVer Release 标签。
+- ADR-0029 切片 5–6 仍为计划中。
+- 如果声明 Linux 支持，仍需完成 Linux DAP、cgroup 和 UID Broker 主机/VM 验收；原生交互式 Wails 验收属于 Desktop 单独发布门禁。
+- macOS Desktop 当前为 ad-hoc 签名，未公证（unnotarized）。
+- 不宣称已提供向量/Embedding 检索、独立物理冷热存储层、Vision/Browser 自动化、本地 Session 任意 Shell 变更的全流程回滚，或生产级自主认知治理。
 
 ## License
 

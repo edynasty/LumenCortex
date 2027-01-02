@@ -10,3 +10,10 @@ coverage/
 !docs/reports/host-platform-20261201/evidence/ipc-feasibility/macos-stdout.log
 !docs/reports/host-desktop-baseline-20261201/evidence/desktop-rc3-diagnostic.log
 .history/.omp/
+/_archive/
+/releases/
+/wt/
+/.paseo/
+/.rwiki/
+/.history/
+__pycache__/

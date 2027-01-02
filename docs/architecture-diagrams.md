@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-This visual index preserves historical topology and design targets. See the [Go runtime evidence map](go-runtime-evidence.md) for the actual request path.
+This visual index reflects the **2027-01-02 Go monorepo baseline** (`Host API 1.25`, daemon wire `1.0`, SQLite schema `0001`–`0056`, ADR-0023/0024/0027/0028/0029/0030). See the [Go runtime evidence map](go-runtime-evidence.md) for direct code and test anchors.
 
 Curated static visuals are stored under `docs/assets/architecture/` and are the primary presentation layer. Reusable Mermaid topology sources remain under `docs/diagrams/` for maintainable architecture logic.
 
@@ -55,7 +55,7 @@ Historical design: Jev/Laya were advisory Decision Layer providers and Category 
 
 ## Agent execution logic
 
-Historical v0.6 flow. Active Promotion and whole-Active-Subgraph injection in the image and Mermaid source are not required stages of a Go request.
+Current Go execution flow: `Goal / Resume / Bot Turn / Dispatch Ticket` loads `Session`, `ContextEpoch` (`sessions.context_base_seq`), source fences, and Workflow state; checks approval/human gates; projects a candidate context window (`internal/agent/send.go`); admits a request envelope with refs, image proofs, and staged tail (`internal/agent/envelope.go`, `internal/session/requests.go`); streams from the provider (isolating display thoughts in `session_messages.reasoning_text`); and gates completion via Workflow + Evaluator (`Guard` + `Acceptance`) checks before committing an anchored answer or verified delivery ref.
 
 > What exactly happens from a user goal until completion, pause, or resume?
 
@@ -105,6 +105,8 @@ _Maintainable topology source: [`diagrams/persistence-data-flow.mmd`](diagrams/p
 
 Source: `docs/diagrams/persistence-data-flow.mmd`.
 
+Covers SQLite WAL schema `0001`–`0056` (`sessions`, `session_messages`, `request_envelopes`, `source_fences`, `session_context_marks`, `artifacts`, `derived_origins`, `bot_*`/`goals`/`routines`/`sentinel_cards`/`notification_*`, `bot_work_orders`/`bot_dispatches`/`dispatch_tickets`/`bot_dispatch_merges`/`bot_roster_seats`, and `cognition_*`), plus managed Git worktrees and CAS delivery refs.
+
 ## Long-task invariant
 
 The bounded-input goal remains; the Attention Light and Active Subgraph sequence below is a historical illustration, not the Go implementation.
@@ -132,13 +134,17 @@ LumenCortex does not require the entire durable history to be sent to the model 
 
 ## Implementation vs target
 
-The diagrams intentionally show planned components as dashed gray.
+The diagrams show planned components as dashed gray.
 
-The following items were incomplete in the historical snapshot, not necessarily in a later Go candidate:
+Implemented on `main` (`2027-01-02`):
+- Managed Git worktrees, isolated candidate verification commits, and CAS delivery refs (ADR-0005, ADR-0030).
+- Desktop Wails Host communicating exclusively over the `lcx` UDS daemon (`DT-08`, `0 coreCalls`).
+- `ContextEpoch` (`context_base_seq`), `AnchorFold`, and display-thought isolation (`session_messages.reasoning_text`).
 
-- transactional real Git worktree isolation,
-- vector/embedding retrieval,
-- whole-run rollback for arbitrary workspace mutations,
-- richer Skills/vision/browser layers.
+Still planned / not claimed:
+- vector/embedding retrieval (Go builds without SQLite `fts5`),
+- separate physical cold storage tiers,
+- whole-run rollback for arbitrary local-session shell mutations,
+- vision/browser automation.
 
 Check [Go runtime evidence](go-runtime-evidence.md) and the target revision's tests before using any diagram or readiness row as an implementation claim.

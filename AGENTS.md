@@ -1,6 +1,17 @@
-# LumenCortex Repository Rules
+# LumenCortex Repository & Workspace Rules
 
-This monorepo contains two Go modules: the repository root is **Core** (coding-agent harness and runtime), and `desktop/` is the **Wails desktop application** (see [desktop/AGENTS.md](desktop/AGENTS.md)). When working inside the outer LumenCortex workspace, also follow `../AGENTS.md`.
+This monorepo lives at `/Users/tangxingpeng/IdeaProjects/me/LumenCortex` and contains two Go modules: the repository root is **Core** (coding-agent harness and runtime), and `desktop/` is the **Wails desktop application** (see [desktop/AGENTS.md](desktop/AGENTS.md)).
+
+## Directory Topology
+
+| Path | Purpose |
+|---|---|
+| `.` (repository root) | Sole active Git monorepo (`edynasty/LumenCortex`): root Go module (Core) + `desktop/` Go submodule. The legacy `LumenCortex-Desktop` repository is archived read-only on GitHub |
+| `desktop/` | Wails + React/TypeScript desktop submodule (`replace github.com/edynasty/LumenCortex => ../` during development) |
+| `wt/` | Gitignored ephemeral task worktrees; empty at rest |
+| `releases/` | Gitignored archived offline release bundles |
+| `_archive/` | Gitignored read-only cold archive. Do not scan, `grep`/`find`, or modify unless the user explicitly asks to inspect a path inside it |
+| `.omp/config.yml` | Project-level OMP role routing overrides (active when present; unspecified roles inherit global settings). Do not create, modify, or delete unless requested by the user |
 
 ## Module Boundaries
 
@@ -12,6 +23,16 @@ This monorepo contains two Go modules: the repository root is **Core** (coding-a
 - Global `GOWORK=off`; never introduce `go.work`.
 - Root `./...` excludes `desktop/`; validate the two modules independently.
 - Core owns: execution lifecycle, tool orchestration, persistence and migrations, recovery and concurrency semantics, context construction, Provider abstractions, evaluation evidence, worktree services, and public contracts. Desktop presentation logic never belongs in Core.
+
+## Git, Worktree & Branch Hygiene
+
+- Create task worktrees exclusively under `wt/<task-slug>`. Never create `.worktrees/` or nested clones.
+- **Clean up on merge**: Once a feature branch or `wt/<task-slug>` is merged into `main` or abandoned, run `git worktree remove --force`, `git worktree prune`, `git branch -d`, and delete any temporary remote branch during task closeout. At rest, `wt/` is empty and only `main` remains.
+- Verify all intended changes are in `main` before deleting a branch (use `-D` only after confirming a squash merge left no unmerged commits). Archive abandoned unmerged commits under `refs/archive/...` before deleting the branch.
+- `refs/archive/*` are recoverable historical anchors and must never be pruned. Never delete any Git tag.
+- **Commit implies push**: Authorization to commit includes pushing the matching remote branch unless the user requests a local-only commit. If a push is rejected, stop and report—never force-push or bypass branch protections.
+- Check active branch, `HEAD`, and working tree status before starting; preserve pre-existing user changes and stage only task-owned files.
+- Terminate only exact PIDs or Job IDs owned by the current task; never run `pkill` or `killall`.
 
 ## Runtime & Contract Invariants
 
@@ -28,6 +49,34 @@ This monorepo contains two Go modules: the repository root is **Core** (coding-a
 - No speculative abstractions, no side-by-side legacy/new implementations, and no opportunistic scope creep from future milestones.
 - **Document Critical Formulas**: Whenever adding or modifying formulas governing context budgets, watermarks, quota splits, scoring/ranking, calibration, or cost accounting, record the closed-form equations, symbol definitions, units (upstream BPE tokens vs. calibrated local estimator units), and boundary/fallback cases in the governing ADR and the canonical Layer 3 reference docs (both `.md` and `.zh-CN.md`) in the same change, mapped directly to the Go function names.
 - Add regression tests (including failure paths) for behavioral changes. Report only verifications actually run, and explicitly state anything unverified.
+
+## Subagent Dispatch & Lightweight Review
+
+**Orchestrate from the primary agent and delegate to native specialists only when it protects primary context or saves wall-clock time.** Handle straightforward inspections, tightly coupled sequential edits, and final integration directly. Always verify the specialist roles and tool schemas actually exposed by the active harness runtime before invoking; never invent agent names.
+
+- `explore` / `scout`: Cross-module read-only discovery, historical commit comparison, and repository-wide reference searches. Return concise file/line anchors and conclusions rather than dumping raw output.
+- `worker` / `sonic` / `task`: Mechanical batch updates or parallel slices with strictly disjoint file ownership. Never allow concurrent writers on the same file.
+- `reviewer` / `security-reviewer` / `architect`: Non-trivial logic changes, contract or database migrations, architectural shifts, and security/credential boundaries. Run a **single** independent incremental review pass on `git diff` once tests pass; close confirmed P0–P2 defects within the same task (reproduce -> root cause -> fix -> regression test).
+- Implementer self-checks do not substitute for independent review. Report the actual model identity of any subagent executed; if no independent review ran, state so plainly.
+- Subagents reuse the active worktree by default; **never autonomously spawn and leave behind stray worktrees**.
+- Skip multi-model multi-round panels and `SHA256SUMS`-sealed audit directories during routine iteration.
+- When the user explicitly requests a formal audit/review deliverable, write one Markdown report to `docs/reviews/` (containing zero secrets or hidden reasoning); report routine incremental reviews inline in the conversation.
+
+## Owner Principles
+
+### Shortest Safe Path on Mainline
+
+- Define the next observable milestone and minimum acceptance criteria first. Treat an issue as a blocker only when a failing command, concrete counterexample, or hard dependency proves it blocks the milestone—or when there is concrete risk of security exposure, data loss, unauthorized spend, or corrupted results.
+- Score non-blockers once with `Score = 8V + 5R + 4T + 3E` (each 0–5: `V` milestone value, `R` risk reduction, `T` time sensitivity, `E` ease): execute `80–100` only if in scope without delaying mainline; log `50–79` as P2; defer `0–49`.
+- Proportion security controls to the actual environment and concrete evidence; do not add approval gates, key hierarchies, or extra services for hypothetical threats.
+- Do only what is required for the requested task and its correctness; a backlog is not an execution order.
+- Broad changes performed via CodeBridge (multi-file implementations, architectural rewrites, live environment reconfigurations) require explicit user authorization.
+
+### Benchmarks & Spend
+
+- Reuse existing working Sub2API credentials and routes; never mint, rotate, request dedicated keys, modify quotas/permissions, or print/commit secrets. Lack of a dedicated key is not a blocker.
+- Run paid benchmarks only when explicitly authorized by the Owner, with bounded task sets, concurrency, timeouts, and stop conditions.
+- Report Reward/pass rate alongside total tokens, active wall time, and actual spend (upstream billing is authoritative; catalog prices are reference-only; never double-count cached tokens); record missing figures as `UNKNOWN`. Never rewrite historical billing ledgers or raw rewards.
 
 ## Core verification: choose by failure radius
 
@@ -62,7 +111,7 @@ Choose the smallest row that covers the **behavior and its consumers**, not the 
 
 ## Release Order
 
-Tags and Releases require explicit Owner authorization; never move or recreate existing tags.
+Tags, GitHub Releases, and formal version publications require explicit Owner authorization and are never implied by commit authorization; never move or recreate existing tags.
 
 1. **Core**: Align version with the numeric part of `runtime.GoRuntimePreviewVersion`; run `scripts/release-check.sh --mode local` -> commit -> tag `vX.Y.Z` -> `--mode release` -> push tag.
 2. **Desktop Pin**: Confirm the Core tag is published; in `desktop/`, run `go mod edit -dropreplace=github.com/edynasty/LumenCortex`, pin `require` to the exact `vX.Y.Z` (no pseudo-version), run `scripts/bump-version.sh X.Y.Z`, and commit.

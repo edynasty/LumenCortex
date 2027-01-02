@@ -22,19 +22,18 @@ LumenCortex is a coding-agent harness with its own cognitive architecture. It is
 
 ## Current source and release baseline
 
-Snapshot: **2026-11-16**. Verified GitHub main is `00344b5`; the Go Harness code baseline remains `208ad6b`. This checkout is the **isolated Cognitive Core v1.0 integration candidate**, based on `8c30f75` on `integ/cognitive-core-v1-20261116`; it is not main or a release. See the [integration report](docs/reports/FINAL_COGNITIVE_CORE_V1_REPORT.md) for exact commits and verification. Cognitive capability version, Go Engine identity, Core release tags and Desktop dependencies are separate surfaces.
-
-The candidate includes Astra, Fable, Carbon and Opus corrections. The [Finding Ledger](docs/cognitive-core/finding-ledger.md) reconciles their separate implementation, self-verification and independent-review evidence; historical reports remain unchanged. Integration adds no Context Space implementation or migration 0018.
+Snapshot: **2027-01-02**. LumenCortex is now a single unified monorepo containing the Go Core (`github.com/edynasty/LumenCortex`, root module) and the Wails Desktop application (`desktop/`).
 
 | Surface | Current baseline |
 |---|---|
-| Go runtime code baseline | `208ad6b` — Agent Harness Core integrated into `main`. |
-| Latest Core release tag | `v0.1.4` at `42ee234`; older than current `main`. |
-| Go Engine identity in this source tree | `0.4.1-preview` (`runtime.GoRuntimePreviewVersion`); this is not a new Git release tag. |
-| Desktop `main` | `4a6c2f3`. |
-| Desktop Core dependency | `v0.1.4`; Desktop has not yet been upgraded to a release containing Core `208ad6b`. |
+| Latest published Core release tag | `v0.4.1` |
+| Latest published Desktop release tag | `desktop/v0.4.1` |
+| Go Engine identity on `main` | `0.4.1-preview` (`runtime.GoRuntimePreviewVersion`) |
+| Desktop version on `main` | `0.4.1` (`desktop/wails.json`, linked via `replace => ../` during dev; `DT-08` `0 coreCalls` over `lcx` UDS) |
+| Host API / Daemon wire protocol | Host API `1.25` (`hostapi.APIVersion`) / Daemon wire `1.0` |
+| SQLite workspace schema | `0001`–`0056` (`0056_context_base_seq.sql`) |
 
-The Go runtime code baseline `208ad6b` is newer than `v0.1.4` and has not yet received a new SemVer tag. Subsequent documentation-only commits do not change that code baseline. Do not treat the `v0.1.4` module as equivalent to current `main`. Desktop must move to an exact new Core release before its corresponding release.
+Releases (`v0.4.1`, `desktop/v0.4.1`) are immutable tags; `main` includes post-`0.4.1` commits (ADR-0030 verifiable delegation Slices A–E, Desktop Muse/Agents UI, and `ContextEpoch` migration `0056`). See [Validation](docs/validation.md) and [Standalone readiness](docs/standalone-readiness.md) for scoped verification evidence and platform gates.
 
 ## Runtime policy: Go only
 
@@ -44,17 +43,25 @@ Go is the only Core runtime. The retired Node.js prototype is available in Git h
 
 `cmd/lcx` is the single entrypoint for the standalone CLI, the ACP server and the daemon bundled with Desktop. A preview build from `main` is not a tagged release.
 
-## Core capabilities
+## Core and Desktop capabilities
 
-The current Core `main` carries the Go Agent Harness code baseline `208ad6b`.
+The `main` branch unifies the Go Agent Harness, Desktop Wails Host, Cognitive Core, Managed Bots/Goals, and Verifiable Delegation.
 
 ### Agent execution and workflow
 
 - Multi-turn Agent execution, provider adapters, persistent Sessions, resume, cancellation, and run supervision.
+- Candidate-specific context projection, `ContextEpoch` (`sessions.context_base_seq`), pinned gate feedback, and `AnchorFold` ([ADR-0024](docs/adr/0024-candidate-context-projection-and-budget-guards.md), [ADR-0027](docs/adr/0027-anchorfold-light-context-architecture.md)).
 - Workspace file reading, search, writing, exact replacement, and validated multi-file patches.
 - Workflow Contracts with Facts, Actions, Routes, Outcomes, Gates, approval, and delivery verification.
-- Tool permissions, workspace trust, bounded shell output, and managed process lifecycle.
+- Tool permissions, workspace trust, bounded shell output, sandboxed verification checks (`bwrap` / Seatbelt), and managed process lifecycle.
 - MCP over stdio, Streamable HTTP and SSE, LSP navigation, diagnostics and guarded symbol rename, Skills, Subagents, and parallel Sessions.
+- Display-thought isolation: accepted visible thought summaries persist only to `session_messages.reasoning_text` for user history and never re-enter model requests, compaction, replay, or recovery.
+
+### Managed Bots, Goals and verifiable delegation
+
+- **Managed Bot Homes, Goals, Watch/Sentinel, Routines & Cards** ([ADR-0029](docs/adr/0029-managed-bots-and-continuous-goals.md)): Slices 1–4 implemented and validated on `main`; Slices 5–6 remain planned.
+- **Verifiable Delegation, Multi-Slot Batches, Roster Seats, Independent Blind Review & Delivery Merge Gates** ([ADR-0030](docs/adr/0030-verifiable-delegation-seats-and-merge-gates.md)): Slices A–E (`0051`–`0055`, Host API `1.21`–`1.25`) and Desktop Muse/Agents delivery UI implemented and validated on `main`.
+- **Desktop Wails Host (`desktop/`)**: communicates with Core strictly over the externally managed `lcx` UDS daemon (`DT-08`, `0 coreCalls`).
 
 ### Editing and code intelligence
 
@@ -72,11 +79,10 @@ Platform limits remain explicit: Linux real-adapter DAP and host/VM cgroup/UID B
 
 ### Cognitive runtime
 
-- Main `00344b5` has persistent Context Graph, Notes/Recall, Attention Light and read-only Governor foundations.
-- **This candidate** adds unified scope/time/evidence, versioned beliefs and dependencies, task-relevant recall, and explicit evidence-based decisions. Unknown, conflicting and stale claims remain distinct from facts.
-- Cognition-enabled Agent runs can explicitly propose, recall, adopt and apply **Verified Procedural Macros**. Real tool executions and checks observed at application end support feedback; restart settles memory without replaying tools. Experience has no automatic Start index and is not general semantic learning.
-- Host-only Governor lifecycle transactions manage logical tiers, equivalent-evidence consolidation, protected retention, archive, restore and revocation. Native belief/negative/abstraction creation and capacity maintenance remain host SDK actions, not automatic Agent writers. Model Curator and autonomous Epoch remain disabled.
-- Cognition is opt-in with `EnableCognition`; bounded automatic model maintenance is a separate `CognitionOptions.Auto` choice. V-D1 intentionally makes a shared Experience unavailable after one recorded consumer's withdrawal/deletion; V-002/V-003 fail-closed limitations remain. **Engineering verification does not prove long-term autonomous learning benefit** (`causal_benefit_unmeasured`). See the [capability/entrypoint matrix](docs/cognitive-core/capabilities.md).
+- Cognitive Core v1.0 is merged into `main`: persistent Context Graph (`cognition_nodes` / `cognition_edges`), scoped scope/time/evidence/belief modeling, task-relevant recall, and explicit evidence-based decisions where unknown, conflicting, and stale claims remain distinct from facts.
+- Cognition-enabled Agent runs can explicitly propose, recall, adopt, and apply **Verified Experience** entries backed by real tool executions and checks; restart settles memory without replaying tools.
+- Host-only Governor lifecycle transactions manage logical tiers, equivalent-evidence consolidation, protected retention, archive, restore, and revocation under revision checks. Model Curator and autonomous Epoch remain disabled.
+- **Engineering verification does not prove long-term autonomous learning benefit** (`causal_benefit_unmeasured`). See the [capability/entrypoint matrix](docs/cognitive-core/capabilities.md) and [Finding Ledger](docs/cognitive-core/finding-ledger.md).
 
 ### Extension points
 
@@ -150,14 +156,17 @@ the confirmed concurrency boundary and evidence limits.
 
 ## Development and validation
 
-Use Go tests and Go runtime evidence for production acceptance:
+Use the repository test runners (`GOWORK=off CGO_ENABLED=1 GOFLAGS=`) to validate Core and Desktop independently:
 
 ```bash
-go test ./...
-go vet ./...
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+scripts/test.sh --affected
+go vet ./... && go build ./...
+desktop/scripts/test.sh --affected
+(cd desktop && go vet ./...)
 ```
 
-Node.js is used for the Desktop frontend and Mermaid diagram generation, not for running Core.
+Node.js (22+) is used for the Desktop frontend and Mermaid diagram rendering, not for running Core.
 
 ## Documentation
 
@@ -188,17 +197,18 @@ Start with the [documentation index](docs/README.md).
 - [Go provider configuration](docs/go-provider.md)
 - [Plugin and MCP templates](docs/plugins-mcp-templates.md)
 - [Architecture Decision Records](docs/adr/README.md) · [中文](docs/adr/README.zh-CN.md)
+- [Open Product Design Reasoning Corpus](docs/design-reasoning/README.md) · [中文](docs/design-reasoning/README.zh-CN.md)
+- [Sanitized Project Chat Archives](docs/chat-archives/README.md) · [中文](docs/chat-archives/README.zh-CN.md)
 - [Implementation principles](docs/implementation-principles.md) · [中文](docs/implementation-principles.zh-CN.md)
 - [Implementation and review reports](docs/reports/README.md) · [中文](docs/reports/README.zh-CN.md)
 
 ## Current release boundaries
 
-- The Go runtime code baseline in Core `main` is `208ad6b`; the latest published Core tag remains `v0.1.4`.
-- Desktop remains pinned to Core `v0.1.4`; exact dependency upgrade and native Wails acceptance are pending.
-- Linux DAP, cgroup, and UID Broker host/VM acceptance remain platform gates if Linux support is claimed.
-- The expanded Cognitive Core candidate is not part of this `main` snapshot; see [Cognitive Core status](docs/cognitive-core/README.md).
-- Harness Evolution follow-up work and Desktop-specific acceptance must be checked against their exact branch, Core tag and Desktop dependency; see [Harness status](docs/harness/README.md).
-- Vision/browser automation, whole-run rollback of arbitrary local-session shell mutations, and production-calibrated autonomous cognitive governance are not claimed.
+- Latest published tags are Core `v0.4.1` and Desktop `desktop/v0.4.1`; subsequent commits on `main` (ADR-0030 Slices A–E, Desktop delivery UI, `ContextEpoch` migration `0056`) have not yet been tagged into a new SemVer release.
+- ADR-0029 Slices 5–6 remain planned.
+- Linux DAP, cgroup, and UID Broker host/VM acceptance remain platform gates if Linux support is claimed; native interactive Wails acceptance is a separate Desktop release gate.
+- macOS Desktop builds are currently ad-hoc signed and unnotarized.
+- Vector/embedding retrieval, separate physical cold storage tiers, vision/browser automation, whole-run rollback of arbitrary local-session shell mutations, and production-calibrated autonomous cognitive governance are not claimed.
 
 ## License
 

@@ -85,6 +85,10 @@ $$
 
 `AdmitRequest` first checks available request count $R_{req}^{free}$ for the current Run and lease. $n$ counts images requiring fallback, plus one `PurposeMain`; direct multimodal or no image gives $n=0$. Reject an unaffordable group before sending any image. Account serially without double reservation; stop on uncertainty. Freeze `session_messages.tool_image_digests` with the tool message; pixels stay in Run memory. Main records `att:` for direct images and `caption:` for descriptions actually sent. `SettleVisionCaption` uses `artifacts.kind='vision_caption'` and attachment origins. `rawSourcesFenced` and fold readers check transitive withdrawal. `window.Estimate(visionReq.Messages)` is in local units, not billed tokens.
 
+## ContextEpoch Base Sequence (0056)
+
+[`0056_context_base_seq.sql`](../internal/migrate/sql/0056_context_base_seq.sql) adds nullable `sessions.context_base_seq INTEGER NULL CHECK(context_base_seq>=0)`. It records the inclusive transcript floor for `ContextEpoch` state-head reuse, distinguishing an active version `0` epoch from an uninitialized or invalidated legacy pin (`NULL`). `Store.AppendAnchoredAnswer` commits the new version and answer sequence in the same transaction as the accepted answer; downgrade (`0056_context_base_seq.down.sql`) refuses to drop the column while any row has a non-`NULL` `context_base_seq` (including `0`).
+
 ## State domains
 
 LumenCortex deliberately separates:
