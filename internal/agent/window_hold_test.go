@@ -999,7 +999,7 @@ func checkHeldRepairRetry(t *testing.T, epoch bool) {
 	if repair.MinRequiredSeq != floor || largest.Window.FirstSeq >= cut.Window.FirstSeq || len(largest.Echo) != 0 || wantCap < window.GroupTokens(h.transcript[floor:])-echo.Tokens() {
 		t.Fatalf("largest suffix cannot retry a strict repair: first=%d floor=%d cap=%d", largest.Window.FirstSeq, repair.MinRequiredSeq, wantCap)
 	}
-	got := h.sendWithLimit(cand, m, canonical, wantCap, func(req protocol.ProviderRequest) {
+	got := h.sendWithLimit(cand, m, canonical, wantCap, false, func(req protocol.ProviderRequest) {
 		if epoch && (req.Messages[len(cut.System)].Content != canonical.current.Text || !slices.ContainsFunc(largest.Window.Messages, session.IsContextDelta)) {
 			t.Fatal("held and largest windows did not use distinct Task State representations")
 		}
@@ -1015,6 +1015,13 @@ func checkHeldRepairRetry(t *testing.T, epoch bool) {
 // A longer suffix can cost less than the sent one: it cannot carry the held prefix's echo.
 // Halving the latter would let the retry exceed even the entire unheld retry budget.
 func TestHeldCapacityRetryDropsEchoPadding(t *testing.T) {
+	t.Run("exchange fits", func(t *testing.T) { checkEchoPadding(t, 650, 250, false) })
+	t.Run("only notice fits", func(t *testing.T) { checkEchoPadding(t, 50, 850, true) })
+}
+
+// Move the same amount of text between older history and the last notice.
+// Removing the Echo must not make the unread read_file group optional.
+func checkEchoPadding(t *testing.T, older, notice int, wantOverflow bool) {
 	cand, m := holdModel(testRef, 32000)
 	cand.Output, m.Output = 10000, 10000
 	h := &holdSim{run: &run{spend: &Spend{}}, t: t}
@@ -1027,24 +1034,32 @@ func TestHeldCapacityRetryDropsEchoPadding(t *testing.T) {
 	h.row(protocol.Message{Role: "user", Content: "goal"})
 	answer(650, protocol.NewEcho("k", []byte("E"), 8700))
 	answer(650, protocol.Echo{})
-	answer(50, protocol.Echo{})
+	answer(older, protocol.Echo{})
 	h.row(protocol.Message{Role: "user", Content: "continue"})
+	read := h.seq
 	answer(1350, protocol.NewEcho("k", []byte("E"), 5100).BoundToPrefix())
-	h.row(protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: strings.Repeat("abc", 850)})
+	h.row(protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: strings.Repeat("abc", notice)})
 	free := canonical
 	free.relaxed = true
 	most := h.must(projectCandidate(h.run, cand, m, Options{}, free, h.transcript, noRepair, -1))
 	limit := (most.Window.Tokens - most.Fixed) / 2
-	h.sendWithLimit(cand, m, canonical, limit, func(req protocol.ProviderRequest) {
+	need := window.GroupTokens(h.transcript[read:]) - h.transcript[read].EchoTokens
+	if (need > limit) != wantOverflow || h.transcript[h.seq-1].MessageTokens() > limit {
+		t.Fatalf("unexpected retry boundary: exchange and notice=%d limit=%d", need, limit)
+	}
+	got := h.sendWithLimit(cand, m, canonical, limit, wantOverflow, func(req protocol.ProviderRequest) {
 		if len(req.Echo) == 0 || len(most.Echo) != 0 {
 			t.Fatal("expected a held-only echo")
 		}
 	})
+	if !wantOverflow && (got.Window.FirstSeq > read || got.Window.LastSeq != h.seq-1) {
+		t.Fatalf("retry lost the read or notice: %d..%d", got.Window.FirstSeq, got.Window.LastSeq)
+	}
 }
 
 // sendWithLimit runs a real candidate loop against a provider with a lower transcript limit.
 // These cases have only one system message and the Task State before the transcript.
-func (h *holdSim) sendWithLimit(cand Candidate, m Model, canonical canonicalStepInput, limit int, first func(protocol.ProviderRequest)) attempt {
+func (h *holdSim) sendWithLimit(cand Candidate, m Model, canonical canonicalStepInput, limit int, wantOverflow bool, first func(protocol.ProviderRequest)) attempt {
 	t := h.t
 	t.Helper()
 	store := newState("echo-retry")
@@ -1082,7 +1097,11 @@ func (h *holdSim) sendWithLimit(cand Candidate, m Model, canonical canonicalStep
 			t.Fatal(err)
 		}
 	}
-	if cause != nil || len(store.requests) != 2 || h.transcriptCap[testRef] != limit || hasRule(decisions, RuleWindowFloorRelaxed) {
+	ok := cause == nil && len(store.requests) == 2
+	if wantOverflow {
+		ok = cause != nil && cause.Kind == KindProviderCapacity && errors.Is(cause.Err, window.ErrOverflow) && len(store.requests) == 1
+	}
+	if !ok || h.transcriptCap[testRef] != limit || hasRule(decisions, RuleWindowFloorRelaxed) {
 		t.Fatalf("retry first=%d cap=%d want %d, relaxed=%v requests=%d cause=%v", got.Window.FirstSeq, h.transcriptCap[testRef], limit, hasRule(decisions, RuleWindowFloorRelaxed), len(store.requests), cause)
 	}
 	return got
@@ -1295,7 +1314,8 @@ func TestHeldWindowNeverCostsARequest(t *testing.T) {
 			cand, m := holdModel(ref, sizes[ref])
 			transcript, minSeq, progress := h.transcript, repair.MinRequiredSeq, int64(-1)
 			if rng.IntN(10) == 0 {
-				transcript, progress = h.cloneForTurnPreview()
+				progress = newestGroupSeq(transcript)
+				transcript, _ = (canonicalStepInput{turn: true}).previewRows(transcript)
 				minSeq = minPositiveSeq(progress, minSeq)
 			}
 			starts, rows := maps.Clone(h.windowStarts), slices.Clone(h.transcript)

@@ -395,8 +395,11 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=coalesce((SELECT max(version) FROM task_states WHERE session_id=?),0) WHERE id=?`, sessionID, sessionID); err != nil {
-		return Session{}, nil, err
+	if harness == "lcx" {
+		inherit := epoch > 0 && status != "interrupted" && start.Recovery == nil
+		if err := beginContextEpoch(ctx, conn, sessionID, next, inherit); err != nil {
+			return Session{}, nil, err
+		}
 	}
 	// Read the row that is about to commit; this is the last fallible step before it.
 	row, err := getSession(ctx, conn, sessionID)
@@ -502,7 +505,9 @@ func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state
 		if err != nil {
 			return err
 		}
-		_, err = conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=? WHERE id=?`, version, owner.SessionID)
+		_, err = conn.ExecContext(ctx, `UPDATE sessions AS s SET context_base_version=?2,
+			context_base_seq=(SELECT coalesce(max(seq),-1)+1 FROM session_messages WHERE session_id=?1)
+			WHERE id=?1 AND (context_base_seq IS NULL OR NOT (`+sameEpochConstraints+`))`, owner.SessionID, version)
 		return err
 	})
 }

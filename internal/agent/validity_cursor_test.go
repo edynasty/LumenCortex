@@ -49,8 +49,13 @@ func TestH05ValidityRetirementFence(t *testing.T) {
 				t.Fatalf("retirement = %+v; want cursor %d and no refs", last, tc.retirement)
 			}
 			messages, _ := p.view.wire(w, nil)
-			_, _, cause := l.admit(t.Context(), s.state.ID, 2, 0, &Options{}, &Model{Ref: testRef},
-				session.RequestEffort{Source: "default"}, 0, nil, &p, &protocol.ProviderRequest{Messages: messages}, session.NoticeBasis{})
+			model := &Model{Ref: testRef}
+			mandatory, err := p.mandatoryLineage(&Options{}, model, 0, nil, session.NoticeBasis{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, cause := l.admit(t.Context(), s.state.ID, 2, 0, &Options{}, model,
+				session.RequestEffort{Source: "default"}, mandatory, &p, &protocol.ProviderRequest{Messages: messages})
 			if cause != nil {
 				t.Fatal(cause)
 			}

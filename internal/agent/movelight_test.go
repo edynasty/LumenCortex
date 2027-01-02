@@ -69,6 +69,56 @@ func TestMoveLightZeroEvictionAndShellInvalidation(t *testing.T) {
 	}
 }
 
+func TestMoveLightChecksDurableTipBeforeTailAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		delta, turn bool
+	}{
+		{"delta", true, false},
+		{"turn", false, true},
+		{"delta and turn", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &epochTestStore{memoryStore: newState("light-admission")}
+			s.messages = append(s.messages, protocol.Message{Role: "assistant", Content: "old answer"}, protocol.Message{Role: "user", Content: "continue"})
+			s.ts = taskstate.State{Version: 7, WindowStartSeq: 2, Brief: "original"}
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+			m := testModel(testRef, p)
+			s.pin = session.ContextEpoch{State: s.ts.Clone(), FromSeq: 2, Route: m.WireRouteDigest()}
+			var pending int64
+			if tc.delta {
+				s.ts.Brief = "edited"
+				s.ts.Version++
+				pending++
+			}
+			if tc.turn {
+				s.messages = append(s.messages, protocol.Message{Role: "assistant", Content: "previous model"})
+				pending++
+			}
+			tip := int64(len(s.messages) - 1)
+			reads := 0
+			const cue = "[Light] earlier file pointer"
+			loop := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}, MoveLight: func(_ context.Context, _ string, in LightInput) (validity.Observation, error) {
+				reads++
+				if in.LastSeq != tip || int64(len(s.messages)-1) != tip {
+					t.Errorf("observation tip=%d, durable=%d, expected=%d", in.LastSeq, len(s.messages)-1, tip)
+					return validity.Observation{}, session.ErrValidityChanged
+				}
+				return validity.Observation{Text: cue, Refs: []string{"v:lf:fold:4"}}, nil
+			}}
+			res, err := loop.Run(t.Context(), s.state.ID, Options{Session: testRef, Interactive: true})
+			if err != nil || res.Final != "done" || reads != 1 || len(p.seen) != 1 || len(s.requests) != 1 {
+				t.Fatalf("reads=%d sends=%d requests=%d err=%v", reads, len(p.seen), len(s.requests), err)
+			}
+			env := s.requests[0]
+			if *env.FirstSeq != 2 || *env.LastSeq != tip+pending || env.AnsweredSeq == nil || *env.AnsweredSeq != tip+pending+1 ||
+				!slices.ContainsFunc(p.seen[0].Messages, func(m protocol.Message) bool { return m.Origin == protocol.OriginContextView && m.Content == cue }) {
+				t.Fatalf("lost cue or projected tail: window=%d..%d, pending=%d", *env.FirstSeq, *env.LastSeq, pending)
+			}
+		})
+	}
+}
+
 func TestMoveLightOnlyActualShakeAndVisibleFocus(t *testing.T) {
 	r := &run{}
 	r.ts.ShakeBeforeSeq = 6

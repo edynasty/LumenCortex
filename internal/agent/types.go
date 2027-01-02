@@ -63,9 +63,8 @@ type Store interface {
 	// AppendMessage appends one row and, when change is non-nil, the Task State version the row
 	// caused, in one transaction. It returns the row's seq and the new version (0 without a change).
 	AppendMessage(ctx context.Context, sessionID string, m protocol.Message, change *TaskStateChange) (int64, int64, error)
-	// AdmitRequest durably records a provider request before it is sent (ADR-0018). A nil error
-	// means the request is admitted and may be sent; session.ErrFenced means the failed envelope
-	// is committed and nothing may be sent or retried.
+	// AdmitRequest commits the projected Tail and envelope together before dispatch (ADR-0018).
+	// A non-nil error never appends the tail, even when a fenced refusal records a failed envelope.
 	AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error)
 	ChargeRecovery(context.Context, session.RunOwner, string) error
 	// AppendAnswered stores the assistant message of an admitted main request and marks the

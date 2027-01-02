@@ -392,6 +392,20 @@ func TestReadFileImageCapacityRetryKeepsUnreadMetadataBeforeNotice(t *testing.T)
 	if len(tools) != 1 || tools[0].Content != receipt || hasImages(got.Messages) || got.FirstSeq > 1 || got.LastSeq != 3 || !hasImages(full.Window.Messages) {
 		t.Fatalf("retry lost the unread group or changed the original: %d..%d (%d results)", got.FirstSeq, got.LastSeq, len(tools))
 	}
+	// A steer ends Echo, but the image receipt must still be observable on
+	// a retry that fits exactly the assistant, text-only result and asides.
+	s := &steerTestStore{memoryStore: newState("image-steer")}
+	s.messages = []protocol.Message{r.transcript[0].Msg, r.transcript[1].Msg, tools[0], r.transcript[3].Msg}
+	s.enqueueSteer(s.state.ID, "inspect the metadata")
+	if changed, err := (&Loop{Store: s}).applySteers(t.Context(), s.state.ID, r); err != nil || !changed {
+		t.Fatalf("persist steer: changed=%t err=%v", changed, err)
+	}
+	r.transcriptCap[testRef] = window.MessageTokens(s.messages[1:])
+	got = project().Window
+	tools = toolRows(got.Messages)
+	if len(tools) != 1 || tools[0].Content != receipt || hasImages(got.Messages) || got.FirstSeq != 1 || got.LastSeq != 4 || got.Messages[len(got.Messages)-1].Origin != protocol.OriginSteer {
+		t.Fatalf("steered retry lost image metadata: %d..%d (%d results)", got.FirstSeq, got.LastSeq, len(tools))
+	}
 }
 
 func TestMCPImagesCannotResumeFromStoredToolRows(t *testing.T) {

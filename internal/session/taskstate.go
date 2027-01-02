@@ -161,7 +161,7 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 		}
 	}
 	if w.Reason == taskstate.ReasonContextReset || w.Reason == taskstate.ReasonContextCompact {
-		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0 WHERE id=?`, sessionID); err != nil {
+		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0,context_base_seq=NULL WHERE id=?`, sessionID); err != nil {
 			return 0, err
 		}
 	}

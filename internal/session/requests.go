@@ -50,8 +50,8 @@ const (
 	ReasonRestartNoAnswer = "restart_without_answer"
 )
 
-// RequestAdmission is what the caller knows before it sends a request: the identity of the request,
-// the visible parts it is made of, and nothing of their text.
+// RequestAdmission describes the outgoing request. Ephemeral projection inputs
+// and staged transcript rows never become part of the stored envelope.
 type RequestAdmission struct {
 	Attachments     []AttachmentProof `json:"-"`
 	VisionRemaining int               `json:"-"` // outstanding captions including this request
@@ -82,6 +82,8 @@ type RequestAdmission struct {
 	WithdrawnFolds    [][2]int64   `json:"-"` // whole intervals replaced by fold tombstones on this request only
 	Shaken            []int64      `json:"-"` // actual shortened receipts in this projection, not a watermark
 	Withheld          []int64      `json:"-"` // sorted withdrawn rows; not new envelope data
+	Tail              []RuntimeRow `json:"-"` // projected, not yet stored: optional Task State update then optional turn
+	TailEpoch         int64        `json:"-"` // issuing Run; an unbound turn alone may use zero
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -191,6 +193,11 @@ func (a RequestAdmission) validate() error {
 	if a.Purpose == PurposeMain && a.FirstSeq == nil {
 		return invalid("a main request records its transcript window")
 	}
+	if len(a.Tail) != 0 || a.TailEpoch != 0 {
+		if err := a.validateTail(); err != nil {
+			return err
+		}
+	}
 	if p := a.Prefix; p != nil {
 		if a.Purpose != PurposeMain || p.FirstSeq != *a.FirstSeq || p.Tools != a.ToolSpecsDigest || a.Effort == nil || p.Effort != string(a.Effort.Effective) {
 			return invalid("prefix shape does not describe this main admission")
@@ -220,6 +227,39 @@ func (a RequestAdmission) validate() error {
 		}
 		if !refRE.MatchString(ref) {
 			return invalid("ref %q must match %s", ref, refRE)
+		}
+	}
+	return nil
+}
+
+func (a RequestAdmission) validateTail() error {
+	if a.Purpose != PurposeMain || a.TailEpoch < 0 || len(a.Tail) == 0 || len(a.Tail) > 2 || a.PrevUserSeq != nil || a.LastAssistantSeq != nil {
+		return invalid("invalid main request tail")
+	}
+	for i, row := range a.Tail {
+		if row.Seq < *a.FirstSeq || row.Seq != *a.LastSeq-int64(len(a.Tail)-1-i) {
+			return invalid("request tail is not the projected suffix")
+		}
+		m := row.Message
+		if m.Role != "user" || m.Name != "" || m.ToolCallID != "" || m.ToolCalls != nil || m.Images != nil {
+			return invalid("invalid request tail payload")
+		}
+		switch m.Origin {
+		case protocol.OriginTurn:
+			if i != len(a.Tail)-1 || m.Content != protocol.TurnContent {
+				return invalid("invalid request turn boundary")
+			}
+		case protocol.OriginRuntimeNotice:
+			if i != 0 || !validDeltaTail(m.Content, a.TailEpoch) {
+				return invalid("invalid request Task State update")
+			}
+			if a.Notices.Epoch != 0 || len(a.Notices.Visible) != 0 {
+				if !slices.Contains(a.Notices.Visible, ProjectedNotice{Seq: row.Seq, Content: m.Content}) {
+					return fmt.Errorf("%w: Task State update missing from notice projection", ErrTaskStateConflict)
+				}
+			}
+		default:
+			return invalid("invalid request tail origin")
 		}
 	}
 	return nil
@@ -402,11 +442,28 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 				}
 			}
 		}
+		// A matching notice basis checks the same owner before commit. A
+		// fenced admission does not reach that check, but commits its refusal.
+		if a.TailEpoch != 0 && (fenced || a.TailEpoch != a.Notices.Epoch) {
+			if err := requireNoticeOwner(ctx, conn, RunOwner{SessionID: a.SessionID, RunID: a.RunID, Epoch: a.TailEpoch}); err != nil {
+				return err
+			}
+		}
 		env.FenceEpoch = epoch
 		var reason, prefix any
 		if fenced {
 			env.State, env.Reason = RequestFailed, ReasonFenced
 			reason = ReasonFenced
+			if len(a.Tail) != 0 {
+				// Never point a failed envelope at future rows. The entire
+				// projected window may have consisted of the discarded tail.
+				var first, last sql.NullInt64
+				if err := conn.QueryRowContext(ctx, `SELECT min(seq),max(seq) FROM session_messages
+					WHERE session_id=? AND seq>=? AND seq<?`, a.SessionID, *a.FirstSeq, a.Tail[0].Seq).Scan(&first, &last); err != nil {
+					return err
+				}
+				env.FirstSeq, env.LastSeq = int64Ptr(first), int64Ptr(last)
+			}
 		} else if a.ValidityFence != nil {
 			if err := admitValidity(ctx, conn, a, &env); err != nil {
 				return err
@@ -438,13 +495,28 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			pending_input_digest, refs_json, tool_specs_digest, projection_version, lineage_complete, fence_epoch, effort_json, prefix_evidence_json, reason, created_at, updated_at)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.RequestID, a.SessionID, nullString(a.RunID), a.Step, a.Attempt, a.Purpose, string(env.State),
-			nullInt(a.FirstSeq), nullInt(a.LastSeq), nullInt(a.PrevUserSeq), nullInt(a.LastAssistantSeq),
+			nullInt(env.FirstSeq), nullInt(env.LastSeq), nullInt(a.PrevUserSeq), nullInt(a.LastAssistantSeq),
 			nullString(a.PendingInputDigest), string(raw), nullString(a.ToolSpecsDigest), a.ProjectionVersion, boolInt(env.LineageComplete), epoch,
 			effort, prefix, reason, at, at); err != nil {
 			return err
 		}
 		if fenced {
 			return commitThen{refusal}
+		}
+		// All commit-on-refusal paths are behind us. Notice verification
+		// must see the new delta, and any conflict rolls back the entire tail.
+		for _, row := range a.Tail {
+			body, err := json.Marshal(row.Message)
+			if err != nil {
+				return err
+			}
+			seq, err := appendMessageRow(ctx, conn, a.SessionID, row.Message.Role, body, "")
+			if err != nil {
+				return err
+			}
+			if seq != row.Seq {
+				return fmt.Errorf("%w: projected tail at %d, next transcript seq %d", ErrTaskStateConflict, row.Seq, seq)
+			}
 		}
 		for _, p := range a.Attachments {
 			if err := recordAttachmentUse(ctx, conn, a, p); err != nil {
@@ -453,7 +525,9 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		}
 		return admitNoticeBasis(ctx, conn, a, env.Refs)
 	})
-	if err != nil && !errors.Is(err, ErrFenced) {
+	// A dispatch refusal can return ErrFenced without committing an envelope.
+	// Do not return a speculative window as if that request were admitted.
+	if err != nil && (!errors.Is(err, ErrFenced) || len(a.Tail) != 0 && env.State != RequestFailed) {
 		return RequestEnvelope{}, err
 	}
 	return env, err
@@ -520,7 +594,7 @@ const steerExposureSQL = `s.applied_seq BETWEEN a.first_seq AND a.last_seq OR EX
 // admission the message is NOT stored: the envelope becomes 'unknown' (reason fenced_before_answer),
 // that is committed, and ErrFenced is returned. T3 may refine this branch; until then it fails closed.
 func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
-	return s.appendAnswered(ctx, sessionID, requestID, m, "", nil, nil)
+	return s.appendAnswered(ctx, sessionID, requestID, m, "", nil, nil, nil)
 }
 
 // AppendAnsweredForRun is AppendAnswered bound to the run that sent the request. The answer is stored only while the
@@ -529,17 +603,26 @@ func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string,
 // displayThought is the accepted attempt's display-only stream, never part of m or a replay input.
 // usage is the cumulative snapshot after metering the accepted request, not a delta to add on replay.
 func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
-	if err := checkID("session id", owner.SessionID); err != nil {
-		return 0, err
-	}
-	if err := checkID("run id", owner.RunID); err != nil {
-		return 0, err
-	}
-	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner, usage)
+	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner, usage, nil)
+}
+
+// AppendAnchoredAnswer accepts a main answer whose actual request switched to
+// the latest Task State. Its assistant group can itself produce note receipts,
+// so the new epoch starts at the answer, not at the following row.
+func (s *Store) AppendAnchoredAnswer(ctx context.Context, owner RunOwner, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage, version int64) (int64, error) {
+	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner, usage, &version)
 }
 
 // appendAnswered stores an answer. A nil owner is the unbound form and clears no recovery contract.
-func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, owner *RunOwner, usage *protocol.Usage) (int64, error) {
+func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, owner *RunOwner, usage *protocol.Usage, anchor *int64) (int64, error) {
+	if owner != nil {
+		if err := checkID("session id", owner.SessionID); err != nil {
+			return 0, err
+		}
+		if err := checkID("run id", owner.RunID); err != nil {
+			return 0, err
+		}
+	}
 	if m.Role != "assistant" {
 		return 0, invalid("AppendAnswered stores an assistant message, not %q", m.Role)
 	}
@@ -621,6 +704,20 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 		}
 		if owner == nil {
 			return nil
+		}
+		if anchor != nil {
+			res, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=?2,context_base_seq=?3
+				WHERE id=?1 AND ?2=(SELECT coalesce(max(version),0) FROM task_states WHERE session_id=?1)`, sessionID, *anchor, seq)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrTaskStateConflict
+			}
 		}
 		if counters != nil {
 			if _, err := conn.ExecContext(ctx, `UPDATE sessions SET usage_json=? WHERE id=?`, string(counters), sessionID); err != nil {

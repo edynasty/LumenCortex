@@ -456,8 +456,45 @@ func (m *Model) WireRouteDigest() string {
 	return digestOf(identity)
 }
 
-// admit writes the envelope of one candidate attempt. ModelRef chunks are validated up front (1..10)
-// so a candidate's model identity is never truncated to make room for lower-priority refs.
+func (p *candidateProjection) hasDelta() bool {
+	return len(p.tail) > 0 && session.IsContextDelta(p.tail[0].Message)
+}
+
+// Mandatory lineage can force a different head. Resolve it before funding
+// observations or output, and admit that exact set of refs and notice ACKs.
+type mainLineage struct {
+	refs    []string
+	version int
+	notices session.NoticeBasis
+}
+
+func (p *candidateProjection) mandatoryLineage(opts *Options, m *Model, version int64, epoch *runContextEpoch, basis session.NoticeBasis) (mainLineage, error) {
+	modelRefs, err := EncodeEnvelopeModelRef(m.Ref)
+	if err != nil {
+		return mainLineage{}, err
+	}
+	if len(modelRefs) == 0 || len(modelRefs) > MaxModelRefChunks {
+		return mainLineage{}, fmt.Errorf("model ref %q produced %d chunks", m.Ref, len(modelRefs))
+	}
+	refs := requestRefs(modelRefs, *opts, p.SentLayers, p.Mode, version, p.StateRefs)
+	encoding := projectionVersion
+	if p.ReceiptNotes {
+		// Only the selected fixed-block window guarantees every own receipt since the last
+		// update is present. RenderBlock's byte cutoff does not apply to those tool results.
+		encoding = receiptProjectionVersion
+		for _, id := range epoch.own {
+			ref := taskstate.NoteItemRef(id)
+			if !slices.Contains(refs, ref) {
+				refs = append(refs, ref)
+				encoding = extendedReceiptProjectionVersion
+			}
+		}
+	}
+	refs = runtimeNoticeRefs(refs, p.Window, &basis)
+	return mainLineage{refs: refs, version: encoding, notices: basis}, nil
+}
+
+// admit writes the envelope of one candidate attempt.
 func (l *Loop) admit(
 	ctx context.Context,
 	sessionID string,
@@ -466,11 +503,9 @@ func (l *Loop) admit(
 	opts *Options,
 	m *Model,
 	effort session.RequestEffort,
-	taskStateVersion int64,
-	epoch *runContextEpoch,
+	mandatory mainLineage,
 	proj *candidateProjection,
 	req *protocol.ProviderRequest,
-	basis session.NoticeBasis,
 ) (*PromptProjection, bool, *ExitCause) {
 	id, err := newRequestID()
 	if err != nil {
@@ -480,13 +515,6 @@ func (l *Loop) admit(
 		// No transcript row reaches the model: there is no window to record, and a request that
 		// cannot be described is not sent.
 		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: errors.New("request has no transcript window")}
-	}
-	modelRefs, err := EncodeEnvelopeModelRef(m.Ref)
-	if err != nil || len(modelRefs) == 0 || len(modelRefs) > MaxModelRefChunks {
-		if err == nil {
-			err = fmt.Errorf("model ref %q produced %d chunks", m.Ref, len(modelRefs))
-		}
-		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err}
 	}
 	projection := proj.receipt(id)
 	if projection == nil {
@@ -503,21 +531,7 @@ func (l *Loop) admit(
 	} else if req.OmitCacheRetention {
 		shape.CacheTTL = "5m"
 	}
-	refs := requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, proj.StateRefs)
-	version := projectionVersion
-	if proj.ReceiptNotes {
-		// Only the selected fixed-block window guarantees every own receipt since the last
-		// update is present. RenderBlock's byte cutoff does not apply to those tool results.
-		version = receiptProjectionVersion
-		for _, id := range epoch.own {
-			ref := taskstate.NoteItemRef(id)
-			if !slices.Contains(refs, ref) {
-				refs = append(refs, ref)
-				version = extendedReceiptProjectionVersion
-			}
-		}
-	}
-	refs = runtimeNoticeRefs(refs, proj.Window, &basis)
+	refs, version := mandatory.refs, mandatory.version
 	var fence *int64
 	if len(proj.view.items) != 0 {
 		version = validityProjectionVersion
@@ -551,13 +565,16 @@ func (l *Loop) admit(
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs: refs, Attachments: proj.attachments, Notices: basis, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
+		Refs: refs, Attachments: proj.attachments, Notices: mandatory.notices, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
 		WithdrawnFolds: proj.Window.WithdrawnFolds, Shaken: proj.Window.Shaken, Withheld: opts.Withheld,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,
 		ProjectionVersion: version,
 		LineageComplete:   true,
+	}
+	if len(proj.tail) != 0 {
+		adm.Tail, adm.TailEpoch = proj.tail, opts.RecoveryOwner.Epoch
 	}
 	env, err := l.Store.AdmitRequest(ctx, adm)
 	if err != nil {

@@ -329,6 +329,8 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('session_id','run_id','run_epoch','task_completed','verification_passed','delivery_succeeded','coverage','facts_json'))=8
 		AND EXISTS(SELECT 1 FROM pragma_index_list('steer_messages') WHERE name='idx_steer_unobserved' AND partial=1)
 		AND EXISTS(SELECT 1 FROM pragma_index_list('derived_origins') WHERE name='idx_execution_unsettled' AND partial=1)))
+		AND (?1 < 56 OR EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='context_base_seq'
+		AND type='INTEGER' AND "notnull"=0 AND dflt_value IS NULL))
 		AND (?1 < 51 OR (
 		EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='acceptance_version' AND dflt_value='1')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='spec_version' AND dflt_value='1')
@@ -419,7 +421,7 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45, dispatch 46–47, manual watch 50, candidate verification 51; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45, dispatch 46–47, manual watch 50, candidate verification 51, context base sequence 56; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	if version >= publicationVersion {
 		// SQLite stores each CREATE INDEX/TRIGGER statement without its final

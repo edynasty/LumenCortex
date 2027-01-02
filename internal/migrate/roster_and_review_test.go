@@ -13,13 +13,7 @@ import (
 func TestV55RosterRoundTrip(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	prev := embeddedUpTo(t, 54)
-	next, err := Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.Latest() != 55 {
-		t.Fatalf("want 0055, have %d", next.Latest())
-	}
+	next := embeddedUpTo(t, 55)
 	w := open(t, dir, prev)
 	mustExec(t, w.DB, delegationGoal+delegationDispatch+`INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json) VALUES('img','t','t','idle','goal','{}');INSERT INTO artifacts VALUES('img','sha256:'||lower(hex(zeroblob(32))),'log',3,1,'t',X'FF0100');`)
 	before := dumpAll(t, w.DB)

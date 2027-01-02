@@ -6,6 +6,76 @@ import (
 	"testing"
 )
 
+func TestContextBaseSeqMigrationRoundTrip(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	old, next := embeddedUpTo(t, 55), embeddedUpTo(t, 56)
+	ws := open(t, dir, old)
+	mustExec(t, ws.DB, `INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json,context_base_version) VALUES
+		('empty','t','t','completed','','{}',0), ('pinned','t','t','completed','','{}',1);
+		INSERT INTO task_states(session_id,version,created_at,reason,json) VALUES
+		('pinned',1,'t','edit','{"brief":"base"}'), ('pinned',2,'t','edit','{"brief":"latest"}');
+		INSERT INTO session_messages(session_id,seq,role,json,reasoning_text) VALUES
+		('pinned',7,'assistant','{"role":"assistant","content":"answer"}','display only')`)
+	closeWS(t, ws)
+	checkLegacy := func(ws *Workspace) {
+		t.Helper()
+		if qInt(t, ws.DB, `SELECT count(*) FROM sessions s JOIN task_states t ON t.session_id=s.id
+			WHERE s.id='pinned' AND s.context_base_version=1 AND ((t.version=1 AND t.json='{"brief":"base"}')
+			OR (t.version=2 AND t.json='{"brief":"latest"}'))`) != 2 ||
+			qInt(t, ws.DB, `SELECT count(*) FROM session_messages WHERE session_id='pinned' AND seq=7
+			AND json='{"role":"assistant","content":"answer"}' AND reasoning_text='display only'`) != 1 {
+			t.Fatal("migration changed legacy pin, Task State or display-only history")
+		}
+	}
+	ws = open(t, dir, next)
+	checkLegacy(ws)
+	if qInt(t, ws.DB, `SELECT count(*) FROM sessions WHERE context_base_seq IS NULL`) != 2 {
+		t.Fatal("upgrade inferred a context epoch from legacy records")
+	}
+	closeWS(t, ws)
+	if from, to, err := Downgrade(ctx, dir, next, 55); err != nil || from != 56 || to != 55 {
+		t.Fatalf("clean downgrade %d -> %d: %v", from, to, err)
+	}
+	ws = open(t, dir, old)
+	checkLegacy(ws)
+	closeWS(t, ws)
+	ws = open(t, dir, next)
+	checkLegacy(ws)
+	if _, err := ws.DB.Exec(`UPDATE sessions SET context_base_seq=-1`); err == nil {
+		t.Fatal("accepted a negative context floor")
+	}
+	for _, tc := range []struct {
+		id           string
+		version, seq int
+	}{{"empty", 0, 0}, {"pinned", 1, 7}} {
+		mustExec(t, ws.DB, `UPDATE sessions SET context_base_seq=? WHERE id=?`, tc.seq, tc.id)
+		closeWS(t, ws)
+		if from, to, err := Downgrade(ctx, dir, next, 55); err == nil || from != 56 || to != 56 {
+			t.Fatalf("lossy downgrade with %s head %d -> %d: %v", tc.id, from, to, err)
+		}
+		if bad, err := Open(ctx, dir, old); !errors.Is(err, ErrSchemaTooNew) {
+			if bad != nil {
+				closeWS(t, bad)
+			}
+			t.Fatalf("old reader after refused downgrade: %v", err)
+		}
+		ws = open(t, dir, next)
+		checkLegacy(ws)
+		if qInt(t, ws.DB, `SELECT count(*) FROM sessions WHERE id=? AND context_base_version=? AND context_base_seq=?`, tc.id, tc.version, tc.seq) != 1 {
+			t.Fatalf("refused downgrade lost %s head", tc.id)
+		}
+		mustExec(t, ws.DB, `UPDATE sessions SET context_base_seq=NULL WHERE id=?`, tc.id)
+	}
+	closeWS(t, ws)
+	broken := hotWALCopy(t, dir, `ALTER TABLE sessions DROP COLUMN context_base_seq`)
+	if bad, err := Open(ctx, broken, next); !errors.Is(err, ErrSchemaMismatch) {
+		if bad != nil {
+			closeWS(t, bad)
+		}
+		t.Fatalf("incomplete format 56: %v", err)
+	}
+}
+
 func TestTaskInboxIndexesRoundTrip(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	old, next := embeddedUpTo(t, 48), embeddedUpTo(t, 49)

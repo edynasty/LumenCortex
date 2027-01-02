@@ -574,7 +574,13 @@ func (p *limitFake) Complete(ctx context.Context, req protocol.ProviderRequest) 
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	last := req.Messages[len(req.Messages)-1]
+	// Starting proposals between Runs can append a Task State update after
+	// the command or tool result. The update is not another parent command.
+	i := len(req.Messages) - 1
+	for i > 0 && session.IsContextDelta(req.Messages[i]) {
+		i--
+	}
+	last := req.Messages[i]
 	if last.Role == "tool" {
 		p.results[last.ToolCallID] = last.Content
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "noted"}, FinishReason: "stop"}, nil

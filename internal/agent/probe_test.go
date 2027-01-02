@@ -468,11 +468,13 @@ func TestProbeConfirmedPressureRefreshesReceiptNote(t *testing.T) {
 		t.Fatal("activated early or during protected repair")
 	}
 	activate(40, repairContext{MinRequiredSeq: -1})
-	if len(s.marks.Folds) != 1 || len(r.transcript) != 5 || count != 4 || r.transcript[1].Through != through || r.ts.WindowStartSeq != 0 {
+	if len(s.marks.Folds) != 1 || len(r.transcript) != 4 || count != 3 || r.transcript[1].Through != through || r.ts.WindowStartSeq != 0 {
 		t.Fatalf("wrong folded range or prefix: %d entries, %d groups", len(r.transcript), count)
 	}
-	last := r.transcript[len(r.transcript)-1]
-	if !session.IsContextDelta(last.Msg) || !strings.Contains(last.Msg.Content, "preserve this constraint") || canonical.State.Content != base.Text || canonical.receiptNotes || canonical.epochSeq != last.Seq+1 {
-		t.Fatalf("receipt note lost: %s", last.Msg.Content)
+	p, _, err := projectCandidate(r, cand, m, Options{}, canonical, r.transcript, noRepair, -1)
+	if err != nil || len(p.tail) != 1 || p.tail[0].Seq != int64(len(s.messages)) || p.Window.LastSeq != p.tail[0].Seq || p.ReceiptNotes ||
+		p.Window.Messages[len(p.System)].Content != base.Text || !session.MatchesContextDelta(p.Window.Messages[len(p.Window.Messages)-1], base.Text, taskstate.Render("goal", r.ts, nil)) ||
+		!strings.Contains(p.tail[0].Message.Content, "preserve this constraint") || slices.ContainsFunc(s.messages, session.IsContextDelta) {
+		t.Fatalf("receipt note not corrected by exactly one pending update: %v", err)
 	}
 }

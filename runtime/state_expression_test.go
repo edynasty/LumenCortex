@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-var stateUpdateRE = regexp.MustCompile(`(?s)^\[runtime\] Task State update for run epoch \d+\. This replaces earlier updates in this run\. In the original Task State block, after line (\d+) replace (\d+) lines with (\d+) lines:\n(.*)$`)
+var stateUpdateRE = regexp.MustCompile(`(?s)^\[runtime\] Task State update for run epoch \d+\. This replaces earlier updates to this block\. In the original Task State block, after line (\d+) replace (\d+) lines with (\d+) lines:\n(.*)$`)
 
 // effectiveState is the Task State a request expresses: its block, with the last update applied.
 func effectiveState(t *testing.T, ms []protocol.Message) (string, bool) {
@@ -68,19 +69,47 @@ func TestStateUpdatePreservesBlankLines(t *testing.T) {
 	}
 }
 
-// writtenNotes are the notes the results of the current run's note_write calls show after its last update
-// row: the run's calls are c<n> with n > since.
-func writtenNotes(ms []protocol.Message, since int) map[string]string {
-	notes := map[string]string{}
-	for _, m := range ms {
+// The fixtures use unique call IDs. A visible receipt contributes only after the last update
+// and only if its assistant group belongs to this baseline, even across Run boundaries. A
+// fresh-head answer can itself call note_write, so the persisted floor is inclusive.
+func (p *stateOracle) writtenNotes(ctx context.Context, ms []protocol.Message) map[string]taskstate.Note {
+	var active map[string]bool
+	notes := map[string]taskstate.Note{}
+	for i := len(ms) - 1; i >= 0; i-- {
+		m := ms[i]
 		if m.Origin == protocol.OriginRuntimeNotice && (strings.HasPrefix(m.Content, "[runtime] Task State update") || m.Content == session.RetiredContextDelta) {
-			clear(notes)
+			break
 		}
-		n, _ := strconv.Atoi(strings.TrimPrefix(m.ToolCallID, "c"))
+		if m.Role != "tool" || m.Name != "note_write" {
+			continue
+		}
+		if active == nil {
+			active = map[string]bool{}
+			floor := countRows(p.t, p.e, `SELECT context_base_seq FROM sessions WHERE id=?`, p.id)
+			if err := p.e.store.EachMessageFrom(ctx, p.id, int64(floor), func(row session.Message) error {
+				if row.Role != "assistant" {
+					return nil
+				}
+				var answer protocol.Message
+				if err := json.Unmarshal(row.JSON, &answer); err != nil {
+					return err
+				}
+				for _, c := range answer.ToolCalls {
+					if c.Name == "note_write" {
+						active[c.ID] = true
+					}
+				}
+				return nil
+			}); err != nil {
+				p.t.Fatal(err)
+			}
+		}
 		var result struct{ Note *taskstate.Note }
-		// A hook may append feedback behind the receipt.
-		if m.Role == "tool" && m.Name == "note_write" && n > since && json.NewDecoder(strings.NewReader(m.Content)).Decode(&result) == nil && result.Note != nil {
-			notes[result.Note.ID] = result.Note.Text
+		// A hook may append feedback behind the receipt. Only the newest write to an ID wins.
+		if active[m.ToolCallID] && json.NewDecoder(strings.NewReader(m.Content)).Decode(&result) == nil && result.Note != nil {
+			if _, newer := notes[result.Note.ID]; !newer {
+				notes[result.Note.ID] = *result.Note
+			}
 		}
 	}
 	return notes
@@ -97,7 +126,6 @@ type stateOracle struct {
 	folded   int
 	bad      int
 	last     int
-	since    int
 	own      int
 }
 
@@ -120,14 +148,14 @@ func (p *stateOracle) Complete(ctx context.Context, req protocol.ProviderRequest
 	if !goalSent {
 		p.folded++
 	}
-	written := writtenNotes(req.Messages, p.since)
+	written := p.writtenNotes(ctx, req.Messages)
 	want, rest := taskstate.Render(p.goal, ts, nil), ts
 	rest.Notes = nil
 	for _, n := range ts.Notes {
-		if text, ok := written[n.ID]; !ok {
+		if receipt, ok := written[n.ID]; !ok {
 			rest.Notes = append(rest.Notes, n)
-		} else if delete(written, n.ID); text != n.Text {
-			p.t.Errorf("request %d shows note %s as %q, want %q", p.n, n.ID, text, n.Text)
+		} else if delete(written, n.ID); !reflect.DeepEqual(receipt, n) {
+			p.t.Errorf("request %d shows note %+v, want %+v", p.n, receipt, n)
 		}
 	}
 	if len(written) > 0 {
@@ -210,7 +238,7 @@ func TestRequestsExpressTheDurableState(t *testing.T) {
 			}
 			bindRef(e, "a", p)
 			for turn := range 3 {
-				p.last, p.since = p.n+7, p.n
+				p.last = p.n + 7
 				opts := AgentOptions{ModelRef: "test/a", MaxSteps: 9, Interactive: rng.Intn(2) == 0}
 				if turn > 0 {
 					opts.Input = fmt.Sprint("go on ", turn)

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -103,7 +104,7 @@ func TestMoveLightFoldedTwoHopReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	replay := func(cfg string, stale bool) []byte {
+	replay := func(cfg string, stale, edit bool) []byte {
 		t.Helper()
 		useGlobalConfig(t, modelConfig(cfg))
 		dir := t.TempDir()
@@ -115,6 +116,24 @@ func TestMoveLightFoldedTwoHopReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer run.Close()
+		const brief = "confirm the bridge before proceeding"
+		if edit {
+			// The only useful observation occurs on request three. Its read
+			// sees SQLite before admission, its splice follows the new delta.
+			calls := 0
+			if err := run.RegisterLifecycleHook(&platformHook{id: "light-edit", events: []LifecycleEvent{LifecycleBeforeModelCall}, fn: func(ctx context.Context, _ LifecycleRequest) (LifecycleResult, error) {
+				calls++
+				if calls == 3 {
+					text := brief
+					if _, err := run.EditTaskState(ctx, id, TaskStateEdit{Brief: &text}); err != nil {
+						return LifecycleResult{}, err
+					}
+				}
+				return LifecycleResult{Decision: HookContinue}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		requests := runLightSteps(t, run, id, "continue exploring",
 			toolCalls(tc("unrelated", "read_file", `{"path":"other.go"}`)),
 			toolCalls(tc("b2", "read_file", `{"path":"b2.go"}`)),
@@ -164,6 +183,12 @@ func TestMoveLightFoldedTwoHopReplay(t *testing.T) {
 			if len(lights) != 1 {
 				t.Fatalf("B2 got %d Light messages, want one", len(lights))
 			}
+			if edit {
+				last := len(req.Messages) - 1
+				if last < 1 || req.Messages[last].Content != lights[0].Content || !session.IsContextDelta(req.Messages[last-1]) || !strings.Contains(req.Messages[last-1].Content, brief) {
+					t.Fatal("expected the host update immediately before the Light observation")
+				}
+			}
 			assertLightRecall(t, run, id, row, lights[0], mark, stale)
 		}
 		if n := countRows(t, run, `SELECT count(*) FROM session_messages WHERE session_id=? AND (instr(json,?) OR instr(json,'[Light]') OR instr(reasoning_text,'[Light]'))`, id, protocol.OriginContextView); n != 0 {
@@ -175,13 +200,14 @@ func TestMoveLightFoldedTwoHopReplay(t *testing.T) {
 		}
 		return wire
 	}
-	unset := replay(base, false)
-	if !bytes.Equal(unset, replay(base+`,"features":{"moveLight":false}`, false)) {
+	unset := replay(base, false, false)
+	if !bytes.Equal(unset, replay(base+`,"features":{"moveLight":false}`, false, false)) {
 		t.Fatal("explicitly disabled MoveLight changed the provider requests")
 	}
-	replay(enabled, false)
+	replay(enabled, false, false)
+	replay(enabled, false, true)
 	put(t, filepath.Join(root, "residue.go"), "package sample\n// changed externally\n")
-	replay(enabled, true)
+	replay(enabled, true, false)
 }
 
 func assertLightRecall(t *testing.T, e *Engine, id string, row envRow, msg protocol.Message, mark session.ContextMark, stale bool) {

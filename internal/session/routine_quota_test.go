@@ -241,6 +241,10 @@ func TestRoutineQuotaDowngradeBeforeFirstClaim(t *testing.T) {
 	p := routineSpecForTest()
 	p.EpisodeLimits = &RoutineQuota{Attempts: 1, Requests: 1, ActiveMS: 30000}
 	r := routineProposal(t, s, botIntent(t, s), p)
+	// Exercise 0045 with a pre-0056 proposal. The fixture stages its sentinel
+	// without a model request; leave no newer epoch for 0056 to protect.
+	recSQL(t, s, `UPDATE sessions SET context_base_seq=NULL WHERE id='private'
+		AND NOT EXISTS (SELECT 1 FROM request_envelopes WHERE session_id=sessions.id)`)
 	dir := filepath.Dir(s.Path())
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

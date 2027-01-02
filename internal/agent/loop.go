@@ -341,6 +341,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: kind, Err: err})
 	}
+	r.restoreEpoch(state.Goal)
 	if err := l.restoreWindow(ctx, sessionID, r, opts); err != nil {
 		return l.exit(ctx, state, usage, *storeExit(err))
 	}
@@ -481,14 +482,17 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				cacheToolPrefix--
 			}
 		}
+		previousUnit := r.units.State.ActiveID
 		activeWorkUnit, _ := r.units.EnsureActive()
 		r.ts.SetUnits(r.units)
-		if _, err := r.deriveRepairContext(ctx, l.Store, sessionID); err != nil {
-			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		// A fallback may pin this very version with the answer. Never bind a
+		// newly activated unit in the wire head to its pending snapshot on disk.
+		if r.epoch != nil && previousUnit != r.units.State.ActiveID {
+			if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
 		}
-		currentState := taskstate.RenderBlock(state.Goal, r.ts, r.wf)
-		renderedState, err := l.epochInput(ctx, sessionID, state.Goal, r, currentState)
-		if err != nil {
+		if _, err := r.deriveRepairContext(ctx, l.Store, sessionID); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		if l.Vision != nil {
@@ -505,18 +509,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			SystemPrompt:    opts.SystemPrompt,
 			Layers:          opts.SystemLayers,
 			Instructions:    opts.Instructions,
-			State:           protocol.Message{Role: "user", Content: renderedState.Text},
-			StateRefs:       renderedState.ItemRefs,
 			retiredSteers:   r.retiredSteers,
 			IncludedTools:   includedTools,
 			cacheToolPrefix: cacheToolPrefix,
 			needsImage:      r.pendingImage > 0,
 		}
-		if r.epoch != nil && r.epoch.deltaSeq >= 0 {
-			canonical.epochSeq = r.epoch.deltaSeq + 1
-			canonical.receiptNotes = len(r.epoch.own) > 0
-			canonical.current = currentState
-		}
+		canonical.bindEpoch(r, state.Goal, taskstate.RenderBlock(state.Goal, r.ts, r.wf))
 		candidateOpts := opts
 		candidateOpts.Failover, err = l.lockedFailover(opts)
 		if err != nil {
@@ -579,7 +577,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			r.appendRow(seq, notice)
 			r.repetition.advised = true
 		}
-		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought, &usage)
+		var seq int64
+		if answered.reanchor {
+			seq, err = l.Store.(contextEpochStore).AppendAnchoredAnswer(ctx, sessionID, answered.RequestID, assistant, answered.displayThought, &usage, r.ts.Version)
+		} else {
+			seq, err = l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought, &usage)
+		}
 		if err != nil {
 			stream.reset()
 			if errors.Is(err, session.ErrFenced) {
@@ -626,7 +629,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)
 		r.holdWindow(answered.Base, answered.Window)
-		r.advanceEpoch(answered.Window, answered.currentState)
+		r.advanceEpoch(answered, seq)
 		r.prior = answeredHistory{model: answered.Model.Ref, first: answered.Window.FirstSeq, last: answered.Window.LastSeq, before: answered.localShake}
 		r.view = answered.view
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {

@@ -857,7 +857,7 @@ func TestT8_TurnBoundaryDryRunZeroDBWritesAndMinimumProgressGuard(t *testing.T) 
 		t.Fatalf("m-128k last message = %+v, want OriginTurn", last)
 	}
 
-	// Subcase: verify cloneForTurnPreview zeroes trailing EchoTokens so a 9K tool output + 4K old EchoTokens
+	// Subcase: verify the turn preview zeroes trailing EchoTokens so a 9K tool output + 4K old EchoTokens
 	// DOES fit m-16k (usableCompact ~11.3K) during TurnBoundary dry-run instead of false-overflowing!
 	t.Run("echo_tokens_zeroed_on_turn_boundary_preview", func(t *testing.T) {
 		r := &run{}
@@ -867,7 +867,8 @@ func TestT8_TurnBoundaryDryRunZeroDBWritesAndMinimumProgressGuard(t *testing.T) 
 			ToolCalls: []protocol.ToolCall{call("e1", "bash", `{"command":"ls"}`)},
 		}, ref200k, protocol.NewEcho("thinking", []byte("x"), 4500))
 		r.appendRow(2, protocol.Message{Role: "tool", ToolCallID: "e1", Name: "bash", Content: strings.Repeat("abcd ", 5400)}) // ~9K tokens
-		preview, floorSeq := r.cloneForTurnPreview()
+		preview, _ := (canonicalStepInput{turn: true}).previewRows(r.transcript)
+		floorSeq := newestGroupSeq(r.transcript)
 		if floorSeq != 1 {
 			t.Fatalf("floorSeq = %d, want 1", floorSeq)
 		}

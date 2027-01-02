@@ -226,6 +226,16 @@ func (s *memoryStore) AdmitRequest(_ context.Context, a session.RequestAdmission
 	if s.admitErr != nil && !errors.Is(s.admitErr, session.ErrFenced) {
 		return session.RequestEnvelope{}, s.admitErr
 	}
+	if s.admitErr == nil {
+		for i, row := range a.Tail {
+			if row.Seq != int64(len(s.messages)+i) || row.Seq != *a.LastSeq-int64(len(a.Tail)-1-i) {
+				return session.RequestEnvelope{}, session.ErrTaskStateConflict
+			}
+		}
+		for _, row := range a.Tail {
+			s.messages = append(s.messages, row.Message)
+		}
+	}
 	s.requests = append(s.requests, &env)
 	return env, s.admitErr
 }

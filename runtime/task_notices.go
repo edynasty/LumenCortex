@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"context"
+
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/taskstate"
 )
 
 func (s agentStore) AppendTaskNotices(ctx context.Context, id string) ([]session.RuntimeRow, session.NoticeBasis, error) {
@@ -25,9 +25,9 @@ func (r threadReader) inspectTask(ctx context.Context, id string) (map[string]an
 	return r.engine.InspectTaskResult(ctx, r.sessionID, id)
 }
 
-func (s agentStore) ContextBaseline(ctx context.Context, id string) (taskstate.State, error) {
+func (s agentStore) LoadContextEpoch(ctx context.Context, id string) (session.ContextEpoch, error) {
 	if s.owner.SessionID != id {
-		return taskstate.State{}, session.ErrRunSuperseded
+		return session.ContextEpoch{}, session.ErrRunSuperseded
 	}
-	return s.store.ContextBaseline(ctx, s.owner)
+	return s.store.LoadContextEpoch(ctx, s.owner)
 }

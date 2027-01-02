@@ -153,7 +153,7 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 	if theta <= 0 {
 		return nil
 	}
-	unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
+	unseen := r.unseenInput()
 	unread := minPositiveSeq(unreadSeq(r.transcript), unseen)
 	change := session.ContextChange{Expected: r.marks.Revision, Cause: fmt.Sprintf("pressure:%d", r.marks.Revision)}
 	for _, mark := range r.marks.Pending {
@@ -170,12 +170,13 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 	trial := opts
 	disabled := false
 	trial.Compaction.Enabled = &disabled
-	rows := r.transcript
-	if due, _ := TurnBoundary(r.turnRows(), cand.Ref); due {
-		rows, progress = r.cloneForTurnPreview()
+	preview := *canonical
+	preview.turn = NeedsTurnBoundary(r.turnRows(), cand.Ref)
+	if preview.turn {
+		progress = newestGroupSeq(r.transcript)
 	}
 	required := minPositiveSeq(unseen, minPositiveSeq(progress, repair.MinRequiredSeq))
-	p, _, err := projectCandidate(r, cand, m, trial, *canonical, rows, repair, required)
+	p, _, err := projectCandidate(r, cand, m, trial, preview, r.transcript, repair, required)
 	if err != nil && !errors.Is(err, window.ErrOverflow) {
 		return err
 	}
@@ -213,13 +214,7 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 		}
 	}
 	if e := r.epoch; e != nil && e.refresh {
-		current := taskstate.RenderBlock(goal, r.ts, r.wf)
-		block, err := l.epochInput(ctx, id, goal, r, current)
-		if err != nil {
-			return err
-		}
-		canonical.State.Content, canonical.StateRefs = block.Text, block.ItemRefs
-		canonical.epochSeq, canonical.current, canonical.receiptNotes = e.deltaSeq+1, current, false
+		canonical.bindEpoch(r, goal, taskstate.RenderBlock(goal, r.ts, r.wf))
 	}
 	g, err := r.groups(l.maxContext())
 	*groups = len(g)

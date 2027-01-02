@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -273,45 +274,230 @@ func TestPrefixCheckedThinking(t *testing.T) {
 	}
 }
 
-// A receipt can still be in the window when the render budget omits its note. Only requests
-// that need extra receipt refs use the expanded envelope; a later run starts from its own block.
+func answeredPrefix(t *testing.T, e *Engine, id string) *session.RequestEnvelope {
+	t.Helper()
+	env, err := e.store.LastMainRequest(t.Context(), id)
+	if err != nil || env == nil || env.State != session.RequestAnswered || env.Prefix == nil || !env.LineageComplete {
+		t.Fatalf("last main request: %+v, %v", env, err)
+	}
+	return env
+}
+
+// Check the actual ordered prefix as well as the local evidence. Neither proves an upstream hit.
+func assertWarmTurn(t *testing.T, prev, next *session.RequestEnvelope, before, after protocol.ProviderRequest) {
+	t.Helper()
+	if next.RunID == prev.RunID || next.Prefix.PreviousRequestID != prev.RequestID || !slices.Equal(next.Prefix.Reasons, []string{session.PrefixReasonSameObserved}) {
+		t.Fatalf("request %s -> %s: %+v", prev.RequestID, next.RequestID, next.Prefix)
+	}
+	if !reflect.DeepEqual(before.Tools, after.Tools) || len(after.Messages) <= len(before.Messages) || !reflect.DeepEqual(before.Messages, after.Messages[:len(before.Messages)]) {
+		t.Fatal("a warm turn changed the tools or rewrote the preceding request's messages")
+	}
+	for _, echo := range after.Echo {
+		if !echo.IsZero() {
+			t.Fatal("a provider echo survived the Run boundary")
+		}
+	}
+}
+
+// A receipt can still be in the window when the render budget omits its note. Reopening a warm
+// thread must keep the receipts and their extra refs, but neither display thoughts nor echoes.
 func TestReceiptRefsBeyondTheRenderedNotes(t *testing.T) {
-	useGlobalConfig(t, strings.ReplaceAll(modelConfig(""), `"context": 8000`, `"context": 64000`))
-	e, _ := gitEngine(t)
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"title":{"enabled":false}`), `"context": 8000`, `"context": 64000`))
+	e, root := gitEngine(t)
 	id := newTestSession(t, e, "keep the notes").ID
-	var replies []protocol.ProviderResponse
-	for i := 1; i <= 6; i++ {
-		text := strings.Repeat(fmt.Sprint(i), 500)
-		replies = append(replies, toolCalls(tc(fmt.Sprint("c", i), "note_write", `{"text":"`+text+`"}`)))
-	}
-	bindRef(e, "a", &threadProvider{responses: replies})
-	last := func() *session.RequestEnvelope {
-		t.Helper()
-		if res := run(t, e, id, AgentOptions{MaxSteps: 8}); res.Status != "completed" {
-			t.Fatalf("run: %s", res.Status)
+	var before, after protocol.ProviderRequest
+	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n <= 6 {
+			text := strings.Repeat(fmt.Sprint(n), 500)
+			return toolCalls(tc(fmt.Sprint("c", n), "note_write", `{"text":"`+text+`"}`)), nil
 		}
-		env, err := e.store.LastMainRequest(t.Context(), id)
-		if err != nil || env == nil {
-			t.Fatalf("last request: %v, %v", env, err)
-		}
-		return env
+		before = req
+		req.OnDelta(protocol.StreamDelta{Thought: "display-only-summary"})
+		r := finalResponse("notes saved")
+		r.Echo = protocol.NewEcho("private", []byte("private-signature"), 1)
+		return r, nil
+	}})
+	if res := run(t, e, id, AgentOptions{Interactive: true, MaxSteps: 8}); res.Status != "completed" {
+		t.Fatalf("run: %s", res.Status)
 	}
-	env := last()
+	env := answeredPrefix(t, e, id)
 	state, err := e.loadTaskState(t.Context(), id)
-	if err != nil || len(state.Notes) != 6 || *env.FirstSeq != 0 || *env.LastSeq != 12 {
-		t.Fatalf("expected six receipts in the window, got %+v, %v", env, err)
+	if err != nil || len(state.Notes) != 6 || *env.FirstSeq != 0 || *env.LastSeq != 12 || env.Prefix.Shape.DisableCache || env.Prefix.Shape.CacheTTL != "" {
+		t.Fatalf("expected six receipts with automatic caching, got %+v, %v", env, err)
 	}
-	for _, n := range state.Notes {
-		ref := "ts:note:" + n.ID
-		if i := slices.Index(env.Refs, ref); i < 0 || slices.Contains(env.Refs[i+1:], ref) {
-			t.Errorf("want one %s in %v", ref, env.Refs)
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = openEngineAt(t, root)
+	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		after = req
+		return finalResponse("continued"), nil
+	}})
+	if res := run(t, e, id, AgentOptions{Interactive: true, Input: "continue"}); res.Status != "completed" {
+		t.Fatalf("reopened: %s", res.Status)
+	}
+	next := answeredPrefix(t, e, id)
+	assertWarmTurn(t, env, next, before, after)
+	for _, sent := range []*session.RequestEnvelope{env, next} {
+		if sent.ProjectionVersion != 4 {
+			t.Errorf("receipt projection v%d, want extended receipts", sent.ProjectionVersion)
+		}
+		for _, n := range state.Notes {
+			ref := "ts:note:" + n.ID
+			if i := slices.Index(sent.Refs, ref); i < 0 || slices.Contains(sent.Refs[i+1:], ref) {
+				t.Errorf("want one %s in %v", ref, sent.Refs)
+			}
 		}
 	}
-	if env.ProjectionVersion != 4 || !env.LineageComplete {
-		t.Errorf("receipt projection v%d, complete=%v", env.ProjectionVersion, env.LineageComplete)
+	if _, delta := effectiveState(t, after.Messages); delta {
+		t.Fatal("a warm turn restated notes already supplied by receipts")
 	}
-	if next := last(); next.ProjectionVersion != 2 || slices.Contains(next.Refs, "ts:note:n1") {
-		t.Errorf("new run inherited receipt refs: v%d %v", next.ProjectionVersion, next.Refs)
+	thoughts, err := e.store.DisplayThoughts(t.Context(), id, 0, *next.LastSeq)
+	if err != nil || len(thoughts) != 1 || thoughts[*env.AnsweredSeq] != "display-only-summary" {
+		t.Fatalf("accepted display history: rows=%d err=%v", len(thoughts), err)
+	}
+	data, err := json.Marshal(after.Messages)
+	if err != nil || !strings.Contains(string(data), "notes saved") || strings.Contains(string(data), "display-only-summary") || strings.Contains(string(data), "private-signature") {
+		t.Fatal("reopening did not replay just the visible answer")
+	}
+}
+
+// Keep the catalog alias and wire model constant. A path change or cache disablement retires
+// only previously admitted updates. A simultaneous edit belongs in the head, not a new row.
+func TestTaskStateReanchorsOnWireRouteOrCacheOff(t *testing.T) {
+	type request struct {
+		resumeWireFrame
+		path   string
+		cached bool
+	}
+	var mu sync.Mutex
+	var last request
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		frame, err := decodeResumeFrame(raw)
+		if err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		last = request{frame, r.URL.Path, strings.Contains(string(raw), `"cache_control"`)}
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer srv.Close()
+	const goal = "inspect route"
+	e := openTestEngine(t)
+	e.providerFactory = func(m config.ResolvedModel) (protocol.Provider, error) {
+		return anthropic.FromModel(m, anthropic.Options{DisableStreaming: true})
+	}
+	type turn struct{ path, cache, brief string }
+	first := turn{"first", "5m", ""}
+	warm := turn{"first", "5m", "first revision"}
+	switchRoute := turn{"second", "5m", "edit on route change"}
+	cacheOff := turn{"first", "off", "edit on cache disablement"}
+	for name, turns := range map[string][]turn{
+		"historical updates":     {first, warm, {"second", "5m", ""}, {"second", "5m", "second revision"}, {"second", "off", ""}},
+		"route and edit":         {first, switchRoute},
+		"cache off and edit":     {first, cacheOff},
+		"route with history":     {first, warm, switchRoute},
+		"cache off with history": {first, warm, cacheOff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := newTestSession(t, e, goal).ID
+			want := []protocol.Message{{Role: "user", Content: goal}}
+			var previous request
+			retireBefore := 0
+			mu.Lock()
+			start := calls
+			mu.Unlock()
+			for i, turn := range turns {
+				url := srv.URL + "/" + turn.path
+				useGlobalConfig(t, fmt.Sprintf(`{"model":"test/a","title":{"enabled":false},"agents":{"agent":{"instructions":"Report observations only."}},
+					"providers":{"test":{"package":"anthropic-messages","settings":{"baseURL":%q,"promptCache":%q},"models":{"a":{"limit":{"context":64000,"output":1000}}}}}}`, url, turn.cache))
+				if turn.brief != "" {
+					if _, err := e.EditTaskState(t.Context(), id, TaskStateEdit{Brief: &turn.brief}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				prompt := fmt.Sprint("turn ", i+1)
+				if res := run(t, e, id, AgentOptions{Input: prompt}); res.Status != "completed" {
+					t.Fatalf("turn %d: %s", i+1, res.Status)
+				}
+				mu.Lock()
+				got, n := last, calls-start
+				mu.Unlock()
+				env := answeredPrefix(t, e, id)
+				if n != i+1 || !strings.HasPrefix(got.path, "/"+turn.path+"/") || got.cached != (turn.cache != "off") ||
+					env.Prefix.Shape.State != config.Digest([]byte(got.text)) || env.Prefix.Shape.DisableCache != (turn.cache == "off") {
+					t.Fatalf("turn %d: %d HTTP calls, path %s, cache %t, evidence %+v", i+1, n, got.path, got.cached, env.Prefix)
+				}
+				ts, err := e.loadTaskState(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				current := taskstate.Render(goal, ts, nil)
+				want = append(want, protocol.Message{Role: "user", Content: prompt})
+				if i > 0 && turn.path == turns[i-1].path && turn.cache != "off" {
+					if !slices.Equal(previous.System, got.System) || !slices.Equal(previous.Tools, got.Tools) || !slices.Equal(previous.state, got.state) ||
+						len(got.blocks) <= len(previous.blocks) || !slices.Equal(previous.blocks, got.blocks[:len(previous.blocks)]) ||
+						!slices.Equal(env.Prefix.Reasons, []string{session.PrefixReasonSameObserved}) {
+						t.Fatalf("turn %d changed the warm HTTP prefix: %+v", i+1, env.Prefix)
+					}
+					update := got.blocks[len(got.blocks)-1].Text
+					if !strings.HasPrefix(update, fmt.Sprintf("[runtime] Task State update for run epoch %d.", i+1)) || !strings.Contains(update, turn.brief) {
+						t.Fatalf("turn %d omitted its host edit: %q", i+1, update)
+					}
+					want = append(want, session.ContextDelta(previous.text, current, int64(i+1)))
+				} else if i > 0 {
+					cause := session.PrefixReasonRoute
+					if turn.cache == "off" {
+						cause = session.PrefixReasonCachePolicy
+					}
+					if got.text != current || !strings.Contains(got.text, turn.brief) || !slices.Contains(env.Prefix.Reasons, cause) || !slices.Contains(env.Prefix.Reasons, session.PrefixReasonState) {
+						t.Fatalf("turn %d did not promote current state: %+v", i+1, env.Prefix)
+					}
+					retireBefore = len(want) - 1
+				}
+				// Every transcript row before the answer has one text block in this fixture.
+				// Only the wire retires older deltas; the stored rows stay intact.
+				if len(got.blocks) != len(want) {
+					t.Fatalf("turn %d: %d wire blocks, want %d: %+v", i+1, len(got.blocks), len(want), got.blocks)
+				}
+				for seq, m := range want {
+					text := m.Content
+					if seq < retireBefore && session.IsContextDelta(m) {
+						text = session.RetiredContextDelta
+					}
+					if b := got.blocks[seq]; b.Type != "text" || b.Text != text {
+						t.Fatalf("turn %d: wire block %d = %+v, want %q", i+1, seq, b, text)
+					}
+				}
+				answer := int64(len(want))
+				if env.FirstSeq == nil || *env.FirstSeq != 0 || env.LastSeq == nil || *env.LastSeq != answer-1 ||
+					env.AnsweredSeq == nil || *env.AnsweredSeq != answer || env.PrevUserSeq != nil {
+					t.Fatalf("turn %d: want main window [0,%d], answer %d and nil prev_user_seq: %+v", i+1, answer-1, answer, env)
+				}
+				want = append(want, protocol.Message{Role: "assistant", Content: "done"})
+				rows, err := e.store.RecentMessages(t.Context(), id, len(want)+1)
+				if err != nil || len(rows) != len(want) {
+					t.Fatalf("turn %d: %d stored rows, want %d: %v", i+1, len(rows), len(want), err)
+				}
+				for seq, row := range rows {
+					var m protocol.Message
+					decodeJSON(t, row.JSON, &m)
+					w := want[seq]
+					if row.Seq != int64(seq) || row.Role != w.Role || m.Role != w.Role || m.Origin != w.Origin || m.Content != w.Content {
+						t.Fatalf("turn %d: row %d (%s) = %+v, want seq %d: %+v", i+1, row.Seq, row.Role, m, seq, w)
+					}
+				}
+				previous = got
+			}
+		})
 	}
 }
 
@@ -329,7 +515,7 @@ func TestStateUpdateRowsAreGoverned(t *testing.T) {
 		"note unit": {false, []protocol.ToolCall{note, unit, done}}, "interactive unit note": {true, []protocol.ToolCall{unit, note, done}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			useGlobalConfig(t, modelConfig(""))
+			useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"title":{"enabled":false}`), `"context": 8000`, `"context": 64000`))
 			engine, root := gitEngine(t)
 			ctx := context.Background()
 			if err := os.WriteFile(filepath.Join(root, "gone.go"), []byte("package gone\n"), 0o644); err != nil {
@@ -340,13 +526,44 @@ func TestStateUpdateRowsAreGoverned(t *testing.T) {
 				rs = append(rs, toolCalls(c))
 			}
 			rs = append(rs, protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"})
-			bindRef(engine, "a", &threadProvider{responses: rs})
+			p := &threadProvider{responses: rs}
+			bindRef(engine, "a", p)
 			src := newTestSession(t, engine, "governed state update")
 			if res := run(t, engine, src.ID, AgentOptions{MaxSteps: 8, Interactive: script.interactive}); res.Status != "completed" {
 				t.Fatalf("src run: %+v", res)
 			}
-			if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
+			prev := answeredPrefix(t, engine, src.ID)
+			before := p.requests[len(p.requests)-1]
+			brief := "recheck the cited source"
+			if _, err := engine.EditTaskState(ctx, src.ID, TaskStateEdit{Brief: &brief}); err != nil {
 				t.Fatal(err)
+			}
+			if res := run(t, engine, src.ID, AgentOptions{Input: "continue", Interactive: script.interactive}); res.Status != "completed" {
+				t.Fatalf("warm turn: %+v", res)
+			}
+			after := p.requests[len(p.requests)-1]
+			assertWarmTurn(t, prev, answeredPrefix(t, engine, src.ID), before, after)
+			state, err := engine.loadTaskState(ctx, src.ID)
+			got, updated := effectiveState(t, after.Messages)
+			if err != nil || !updated || got != taskstate.Render("governed state update", state, nil) || !strings.Contains(got, secret) || !strings.Contains(got, brief) {
+				t.Fatalf("warm state differs from the edited thread: %v", err)
+			}
+			if len(script.calls) > 1 && (!strings.Contains(got, "1 completed") || !slices.ContainsFunc(before.Messages, session.IsContextDelta)) {
+				t.Fatal("the first Run did not carry work-unit updates across the boundary")
+			}
+			if !slices.ContainsFunc(after.Messages[len(before.Messages):], func(m protocol.Message) bool {
+				return session.IsContextDelta(m) && strings.HasPrefix(m.Content, "[runtime] Task State update for run epoch 2.") && strings.Contains(m.Content, secret)
+			}) {
+				t.Fatal("the second Run did not emit its own governed update")
+			}
+			removeGone(t, engine, src.ID, root)
+			digest, err := engine.store.SourceVersion(ctx, src.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projection, current, err := engine.sourceProjection(ctx, session.MaintenanceSource{Ref: knowledge.SourceRef{SessionID: src.ID, Digest: digest}})
+			if err != nil || !current || strings.Contains(string(projection), secret) || !strings.Contains(string(projection), brief) {
+				t.Fatalf("maintenance did not isolate the withdrawn note: current=%t err=%v", current, err)
 			}
 			reader := threadReader{engine: engine, sessionID: newTestSession(t, engine, "consumer").ID, workspace: root}
 			rec, err := reader.Recall(ctx, secret, 5)
@@ -357,11 +574,18 @@ func TestStateUpdateRowsAreGoverned(t *testing.T) {
 			if strings.Contains(string(raw), secret) {
 				t.Errorf("recall returns the withheld note")
 			}
-			rows, _, _, err := engine.loadSessionRawRows(ctx, src.ID, 200, 1<<20)
+			rows, _, err := engine.loadSessionStoredWithinBudget(ctx, src.ID, 200, 1<<20)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, row := range rows {
+				var m protocol.Message
+				decodeJSON(t, row.JSON, &m)
+				if session.IsContextDelta(m) {
+					if host := projectHostRow(row, 1<<20, true); host.Notice != nil || host.ContentState != HostContentOmitted {
+						t.Errorf("host exposed update at seq %d", row.Seq)
+					}
+				}
 				v, err := reader.ReadThread(ctx, src.ID, true, row.Seq+1)
 				if err != nil {
 					t.Fatal(err)

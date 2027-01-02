@@ -104,6 +104,7 @@ type runTranscript struct {
 	marks             session.ContextState
 	transcript        []window.Entry
 	trimmed           int
+	lastUpdate        int64 // one past the latest absolute update or unavailable note_write at Start
 	transcriptCap     map[config.ModelRef]int
 	calibration       map[config.ModelRef]window.Calibration
 	windowStarts      map[windowBase]int64
@@ -119,9 +120,10 @@ type runTranscript struct {
 	loadExecsBySeq    map[int64][]session.AnsweredExecutionSummary
 	latestUserSeq     int64
 	latestUserSet     bool
-	// One past the first unanswered image row. Keep the floor even if trimming the
-	// transcript or appending a runtime notice would otherwise hide the input.
-	pendingImage  int64
+	// Keep these floors even if a trim or runtime notice hides the input.
+	pendingUser   int64              // one past the latest unanswered external prompt
+	pendingTool   int64              // one past the assistant that issued the unread tool group
+	pendingImage  int64              // one past the first unanswered image row
 	pendingSteer  int64              // one past the earliest unread steer in the physical window
 	retiredSteers []protocol.Message // unread user inputs outside the window, pinned until an accepted answer
 }
@@ -271,9 +273,16 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 			return window.ErrUnpaired
 		}
 		next++
+		// Only track the location of an unavailable receipt, never its body.
+		folded := len(folds) != 0 && seq >= folds[0].From
+		_, revoked := slices.BinarySearch(withheld, seq)
+		if r.epoch != nil && seq >= r.epoch.fromSeq && (session.IsContextDelta(m) ||
+			(folded || revoked) && m.Role == "tool" && m.Name == toolNoteWrite) {
+			r.lastUpdate = seq + 1
+		}
 		// Consume the raw causal stream even when the prompt retains only a
 		// certificate. Never trim or buffer the interior of a physical interval.
-		if len(folds) != 0 && seq >= folds[0].From {
+		if folded {
 			f := folds[0]
 			if f.From < r.ts.WindowStartSeq || seq > f.Through || m.Origin != "" || len(m.Images) != 0 {
 				return window.ErrUnpaired
@@ -316,15 +325,15 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 			if m.Role == "tool" {
 				m.Images = nil
 			}
-			if _, found := slices.BinarySearch(withheld, seq); found {
+			if revoked {
 				if r.pendingSteer != 0 && seq >= r.pendingSteer-1 && m.Origin == protocol.OriginSteer {
 					// A tombstone is not proof of reading a host instruction.
 					return session.ErrFenced
 				}
 				m = window.Withhold(m)
 			}
-			if session.IsContextDelta(m) && (r.epoch == nil || r.epoch.deltaSeq != seq) {
-				m.Content = session.RetiredContextDelta // only the latest live update amends this baseline
+			if session.IsContextDelta(m) && (r.epoch == nil || seq < r.epoch.fromSeq) {
+				m.Content = session.RetiredContextDelta // other heads, including maintenance projections
 			}
 			r.appendRow(seq, m)
 		}
@@ -383,6 +392,15 @@ func (t *loadedTail) extend(r *run, maxContext int) error {
 			break
 		}
 		t.tokens -= cost
+		// A later fold can reclaim this group. If an intervening host edit
+		// deleted the note, even equality with the old head needs a correction.
+		if r.epoch != nil && oldest[0].Seq >= r.epoch.fromSeq {
+			for _, row := range oldest[1:] {
+				if row.Msg.Name == toolNoteWrite {
+					r.lastUpdate = max(r.lastUpdate, row.Seq+1)
+				}
+			}
+		}
 		r.locators.collect(oldest)
 		r.trimmed++
 		rows += n
@@ -764,11 +782,32 @@ func (r *run) pushHistoryGroup(meta HistoryGroupMeta) {
 	r.historyGroups = append(r.historyGroups, meta)
 }
 
+// Notices can displace even the last tool exchange from the bounded tail.
+// Keep its physical floor through cuts, capacity retries and repair relaxation.
+func (r *run) unseenInput() int64 {
+	progress := minPositiveSeq(r.pendingUser-1, r.pendingTool-1)
+	return minPositiveSeq(progress, minPositiveSeq(r.pendingImage-1, r.pendingSteer-1))
+}
+
+// A model switch ends Echo without replacing progress. A completion refusal
+// is itself an atomic repair step, even though it does not end Echo.
+func progressInput(m protocol.Message) bool {
+	return m.Origin == protocol.OriginCompletionBlocked || m.Origin != protocol.OriginTurn && protocol.EndsEcho(m)
+}
+
 func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 	switch m.Role {
 	case "user":
+		if progressInput(m) {
+			r.pendingTool = 0
+		}
 		if len(m.Images) > 0 && r.pendingImage == 0 {
 			r.pendingImage = seq + 1
+		}
+		// Resume starts a new Run and import marks the preceding rows as
+		// history. Neither boundary releases an unread image or steer.
+		if m.Origin == "" || m.Origin == protocol.OriginResume || m.Origin == protocol.OriginImported {
+			r.pendingUser = seq + 1
 		}
 		if m.Origin == "" || m.Origin == protocol.OriginImported {
 			r.latestUserSeq = seq
@@ -793,7 +832,10 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 			MutationEvidence: MutationNone,
 		})
 	case "assistant":
-		r.pendingImage = 0
+		r.pendingUser, r.pendingImage, r.pendingTool = 0, 0, 0
+		if len(m.ToolCalls) != 0 {
+			r.pendingTool = seq + 1
+		}
 		r.pushHistoryGroup(buildAssistantHistoryMeta(seq, m))
 	case "tool":
 		if len(r.historyGroups) == 0 {
@@ -808,7 +850,8 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 func (r *run) appendRow(seq int64, m protocol.Message) {
 	// Steers, job/worker notifications and gate corrections change the next
 	// request, including when they arrive during admission or a debug pause.
-	if m.Role == "user" && m.Origin != protocol.OriginRepeatedSteps {
+	// A model switch ends Echo, not the sequence of settled tool batches.
+	if m.Role == "user" && m.Origin != protocol.OriginRepeatedSteps && m.Origin != protocol.OriginTurn {
 		r.repetition.reset()
 	}
 	if protocol.EndsEcho(m) && len(r.turn) > 0 {
@@ -1128,29 +1171,56 @@ func (r *run) discardRows(rows int) {
 	}
 }
 
-// cloneForTurnPreview constructs an in-memory preview transcript with the current turn's EchoTokens
-// zeroed and a synthetic OriginTurn appended, returning the cloned transcript and the Minimum Progress
-// Guard floor seq (the first seq of the newest pre-turn group, or -1 if none) without touching SQLite.
-func (r *run) cloneForTurnPreview() ([]window.Entry, int64) {
-	groups, err := window.Groups(r.transcript)
-	progressFloor := int64(-1)
-	if err == nil && len(groups) > 0 {
-		progressFloor = groups[len(groups)-1][0].Seq
+func nextTranscriptSeq(rows []window.Entry) int64 {
+	if len(rows) == 0 {
+		return 0
 	}
-	clone := make([]window.Entry, len(r.transcript), len(r.transcript)+1)
-	copy(clone, r.transcript)
-	for i := len(clone) - 1; i >= 0 && !protocol.EndsEcho(clone[i].Msg); i-- {
-		clone[i].EchoTokens = 0
+	return rows[len(rows)-1].Last() + 1
+}
+
+// Find the group a proposed tail must not displace. A physical fold is a
+// group in its own right; tool rows belong to their issuing assistant.
+func newestGroupSeq(rows []window.Entry) int64 {
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := &rows[i]
+		if row.Through != 0 || row.Msg.Role == "assistant" || progressInput(row.Msg) {
+			return row.Seq
+		}
 	}
-	nextSeq := int64(0)
-	if len(clone) > 0 {
-		nextSeq = clone[len(clone)-1].Last() + 1
+	return -1
+}
+
+// previewRows assigns sequences only on this projection. A task notice can
+// advance the durable tip between admission attempts, and re-anchoring drops
+// the proposed delta altogether. OriginTurn always follows any needed update.
+func (c canonicalStepInput) previewRows(rows []window.Entry) ([]window.Entry, []session.RuntimeRow) {
+	if c.pending == nil && !c.turn {
+		return rows, nil
 	}
-	clone = append(clone, window.Entry{
-		Seq: nextSeq,
-		Msg: protocol.Message{Role: "user", Origin: protocol.OriginTurn, Content: protocol.TurnContent},
-	})
-	return clone, progressFloor
+	n := 1
+	if c.pending != nil && c.turn {
+		n++
+	}
+	out := make([]window.Entry, len(rows), len(rows)+n)
+	copy(out, rows)
+	if c.turn {
+		for i := len(out) - 1; i >= 0 && !protocol.EndsEcho(out[i].Msg); i-- {
+			out[i].EchoTokens = 0
+		}
+	}
+	tail := make([]session.RuntimeRow, 0, n)
+	add := func(entry window.Entry) {
+		entry.Seq = nextTranscriptSeq(out)
+		out = append(out, entry)
+		tail = append(tail, session.RuntimeRow{Seq: entry.Seq, Message: entry.Msg})
+	}
+	if c.pending != nil {
+		add(*c.pending)
+	}
+	if c.turn {
+		add(window.Entry{Msg: protocol.Message{Role: "user", Origin: protocol.OriginTurn, Content: protocol.TurnContent}})
+	}
+	return out, tail
 }
 
 func minPositiveSeq(a, b int64) int64 {

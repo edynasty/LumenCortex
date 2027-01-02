@@ -160,9 +160,9 @@ methods:
 // commitHandoff runs after input stabilization and the before-compact hook.
 // Price the exact proposed replacement first; an expensive handoff cannot
 // evict another group or invalidate a successful candidate projection.
-func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candidate, m Model, opts Options, canonical canonicalStepInput, repair repairContext, required, progress int64, proj *candidateProjection, prefix *Decision) error {
+func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candidate, m Model, opts Options, canonical *canonicalStepInput, repair repairContext, required, progress int64, proj *candidateProjection, prefix *Decision) error {
 	action := proj.maintenance
-	h, err := summarizePrefix(ctx, l.Store, id, opts, r.ts, action.source, "")
+	h, err := summarizePrefix(ctx, l.Store, id, opts, r.ts, retireDeltas(action.source), "")
 	if err != nil || h == nil {
 		return err
 	}
@@ -177,7 +177,9 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 	preview.prior = answeredHistory{}
 	preview.view.changed = true
 	opts.Compaction = config.Compaction{}
-	fresh, dec, err := projectCandidateForSend(&preview, cand, m, opts, canonical, preview.transcript, repair, required, progress, false)
+	trial := *canonical
+	trial.currentOnly = r.epoch != nil
+	fresh, dec, err := projectCandidateForSend(&preview, cand, m, opts, trial, preview.transcript, repair, required, progress, false)
 	if err != nil || !fresh.handoff || fresh.Window.FirstSeq != preview.ts.WindowStartSeq || fresh.Window.Tokens > action.maxAfter ||
 		(!m.acceptsImages() && hasImages(fresh.Window.Messages)) {
 		return nil
@@ -191,6 +193,7 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 	r.trimmed, r.windowStarts, r.view.changed = 0, nil, true
 	r.prior, r.locators = answeredHistory{}, historyLocators{}
 	fresh.maintenance.maxAfter = action.maxAfter
+	*canonical = trial
 	*proj, *prefix = fresh, dec
 	return nil
 }

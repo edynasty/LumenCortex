@@ -310,7 +310,7 @@ func (l *Loop) writeNote(ctx context.Context, r *run, args map[string]any, at ti
 	if err != nil {
 		return nil, err
 	}
-	r.epoch.wrote(note.ID)
+	r.epoch.wrote(note.ID, r.transcript)
 	r.view.revisedNote(note.ID)
 	if len(note.Sources()) > 0 {
 		r.view.watch = true

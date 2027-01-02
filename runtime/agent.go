@@ -1561,11 +1561,22 @@ func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission
 }
 
 func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
+	return s.appendAnswer(ctx, sessionID, requestID, message, displayThought, usage, nil)
+}
+
+func (s agentStore) AppendAnchoredAnswer(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string, usage *protocol.Usage, version int64) (int64, error) {
+	return s.appendAnswer(ctx, sessionID, requestID, message, displayThought, usage, &version)
+}
+
+func (s agentStore) appendAnswer(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string, usage *protocol.Usage, version *int64) (int64, error) {
 	if testHookBeforeAnswer != nil {
 		testHookBeforeAnswer()
 	}
 	if s.owner.SessionID != sessionID {
 		return 0, session.ErrRunSuperseded
+	}
+	if version != nil {
+		return s.store.AppendAnchoredAnswer(ctx, s.owner, requestID, message, displayThought, usage, *version)
 	}
 	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message, displayThought, usage)
 }

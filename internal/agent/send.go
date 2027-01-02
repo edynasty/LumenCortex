@@ -52,6 +52,11 @@ type Model struct {
 
 func (m Model) acceptsImages() bool { return slices.Contains(m.InputModalities, "image") }
 
+func (m Model) disablePromptCache(opts Options) bool {
+	return m.CacheTTL == "off" || (opts.Budget.CostLimitUSD > 0 &&
+		(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
+}
+
 func hasImages(messages []protocol.Message) bool {
 	for i := range messages {
 		if len(messages[i].Images) != 0 {
@@ -72,6 +77,7 @@ type attempt struct {
 	Window     window.Result
 	// Unadorned state after the last inbox rebuild, never a repair or handoff supplement.
 	currentState taskstate.RenderedBlock
+	reanchor     bool // answered with the current block, not the inherited one
 	// Display only. Keep this out of Response and all subsequent model input.
 	displayThought string
 	// RequestID is the admitted envelope of the request that was answered, and Lineage whether the
@@ -112,9 +118,12 @@ type canonicalStepInput struct {
 	IncludedTools   []StepTool
 	prefix          *stepPrefix // shared only within one synchronous step, after tool filtering
 	cacheToolPrefix int
-	epochSeq        int64 // first row the state needs beside it + 1; zero when the state alone is current
-	pinEpoch        bool  // last resort after current-state overflow; not an elastic repair floor
-	receiptNotes    bool  // notes the run wrote reach the model as note_write results, not in State
+	pending         *window.Entry // unnumbered update for the inherited head only
+	turn            bool          // stage a model boundary after the selected state expression
+	epochSeq        int64         // first row the state needs beside it + 1; zero when the state alone is current
+	pinEpoch        bool          // last resort after current-state overflow; not an elastic repair floor
+	currentOnly     bool          // a committed handoff or exhausted provenance budget rules out the old block
+	receiptNotes    bool          // notes the run wrote reach the model as note_write results, not in State
 	current         taskstate.RenderedBlock
 	relaxed         bool // take every row that fits (floor relaxation or pricing an unheld retry)
 	omitView        bool // retry the physical projection alone, including its own echo bindings
@@ -130,6 +139,8 @@ type candidateProjection struct {
 	Reason                 string
 	StateRefs              []string // items the sent Task State expresses
 	ReceiptNotes           bool
+	reanchor               bool
+	tail                   []session.RuntimeRow // projected physical rows committed with this admission
 	SentLayers             []SystemLayer
 	System                 []protocol.Message
 	Tools                  []protocol.ToolSpec
@@ -450,12 +461,13 @@ func projectCandidateForSend(
 	turnProgressSeq int64,
 	allowFloorRelaxation bool,
 ) (candidateProjection, Decision, error) {
+	// A pinned refusal can satisfy turn progress, never an unread input.
+	unseen := int64(-1)
 	if r != nil {
-		// Neither the repair fallbacks nor capacity retries can relax unread input.
-		unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
-		minRequiredSeq = minPositiveSeq(minRequiredSeq, unseen)
-		turnProgressSeq = minPositiveSeq(turnProgressSeq, unseen)
+		unseen = r.unseenInput()
 	}
+	progress := minPositiveSeq(turnProgressSeq, unseen)
+	minRequiredSeq = minPositiveSeq(minRequiredSeq, progress)
 	proj, prefixDec, err := projectCandidate(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if err == nil || !allowFloorRelaxation || !repair.Active || minRequiredSeq < 0 || !errors.Is(err, window.ErrOverflow) {
 		return proj, prefixDec, err
@@ -468,10 +480,7 @@ func projectCandidateForSend(
 		return candidateProjection{}, Decision{}, err
 	}
 	newestGroupFirstSeq := txGroups[len(txGroups)-1][0].Seq
-	newestRequiredSeq := newestGroupFirstSeq
-	if turnProgressSeq >= 0 {
-		newestRequiredSeq = minPositiveSeq(turnProgressSeq, newestRequiredSeq)
-	}
+	newestRequiredSeq := minPositiveSeq(progress, newestGroupFirstSeq)
 	if newestRequiredSeq < 0 {
 		return candidateProjection{}, Decision{}, err
 	}
@@ -528,6 +537,11 @@ func projectCandidateForSend(
 	if len(afterBlock) == 0 {
 		return candidateProjection{}, Decision{}, err
 	}
+	if turnProgressSeq == repair.BlockSeq {
+		// State now carries the refusal. Keep its entire remaining suffix
+		// without requiring the same refusal a second time in Messages.
+		newestRequiredSeq = minPositiveSeq(afterBlock[0].Seq, unseen)
+	}
 
 	// Stage R2: drop older post-block MutationNone read/chat bodies while keeping all post-block
 	// Proven/Unknown causal groups [PostBlockCausalFloorSeq .. LastSeq] when they fit.
@@ -573,6 +587,14 @@ func projectCandidate(
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
 	opts.Compaction = opts.Compaction.ForPromptCache(m.ProviderPkg, m.CacheTTL)
+	if canonical.pending != nil {
+		// A notice may have advanced the tail since the last preview.
+		canonical.epochSeq = nextTranscriptSeq(transcript) + 1
+	}
+	// Both heads must keep the real group, even if re-anchoring drops the update.
+	if canonical.pending != nil || canonical.turn {
+		minRequiredSeq = minPositiveSeq(minRequiredSeq, newestGroupSeq(transcript))
+	}
 	if r != nil && len(transcript) > 0 {
 		if shake := r.ts.ShakeBeforeSeq; shake > 0 {
 			floor := r.maintenanceFloor(transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
@@ -580,9 +602,8 @@ func projectCandidate(
 		}
 	}
 	transcript = r.echoTokensFor(transcript, cand.Ref)
-	// A notice can fit on its own while the preceding unread tool group
-	// cannot. Treat the receipt as required, so the vision retry below
-	// drops optional pixels before discarding an unseen result.
+	// Even a steer must not displace the metadata of a live image result.
+	// A smaller route may drop the pixels, not the exchange that carried them.
 	for i := len(transcript) - 1; i >= 0 && transcript[i].Msg.Role != "assistant"; i-- {
 		if transcript[i].Msg.Role == "tool" && len(transcript[i].Msg.Images) != 0 {
 			minRequiredSeq = minPositiveSeq(minRequiredSeq, unreadSeq(transcript))
@@ -592,13 +613,12 @@ func projectCandidate(
 	if !m.acceptsImages() {
 		transcript = withoutToolImages(transcript)
 	}
-	// A handoff is a request-only supplement. Never feed it to epochInput:
-	// that would write a second copy into a durable context delta.
+	// A handoff supplements the request, never the pending state update.
 	if r != nil {
 		if text := handoffText(r.ts, opts); text != "" {
 			with := canonical
 			with.State.Content += text
-			if with.epochSeq != 0 {
+			if with.epochSeq != 0 || with.currentOnly {
 				with.current.Text += text
 			}
 			p, d, err := projectEpoch(r, cand, m, opts, with, transcript, repair, minRequiredSeq)
@@ -620,12 +640,36 @@ func projectCandidate(
 }
 
 func projectEpoch(r *run, cand Candidate, m Model, opts Options, canonical canonicalStepInput, transcript []window.Entry, repair repairContext, minRequiredSeq int64) (candidateProjection, Decision, error) {
+	current := func() (candidateProjection, Decision, error) {
+		p, d, err := projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
+		p.reanchor = true
+		return p, d, err
+	}
+	if canonical.currentOnly {
+		return current()
+	}
 	proj, prefixDec, err := projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
-	if canonical.epochSeq == 0 || err == nil && canonical.keepsEpoch(proj.Window) || err != nil && !errors.Is(err, window.ErrOverflow) {
+	if canonical.epochSeq == 0 {
+		// The text may already match even though the route and pinned version
+		// changed. Record the new floor without solving the same window twice.
+		proj.reanchor = err == nil && r != nil && r.epoch != nil && r.preferNewHead(m, opts, proj.UsableInput, canonical.pending)
 		return proj, prefixDec, err
 	}
+	if err != nil && !errors.Is(err, window.ErrOverflow) {
+		return proj, prefixDec, err
+	}
+	if err == nil && canonical.keepsEpoch(proj.Window) {
+		if r == nil || r.epoch == nil || !r.preferNewHead(m, opts, proj.UsableInput, canonical.pending) {
+			return proj, prefixDec, nil
+		}
+		// Cache economics cannot turn a valid, complete request into an overflow.
+		if fresh, dec, failure := current(); !errors.Is(failure, window.ErrOverflow) {
+			return fresh, dec, failure
+		}
+		return proj, prefixDec, nil
+	}
 	held := err == nil && proj.Window.Held != nil && proj.Window.Held.Start > 0
-	proj, prefixDec, err = projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
+	proj, prefixDec, err = current()
 	if held && errors.Is(err, window.ErrOverflow) {
 		canonical.pinEpoch = true
 		return projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
@@ -646,39 +690,41 @@ func projectWithEcho(
 	repair repairContext,
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
+	transcript, tail := canonical.previewRows(transcript)
 	// Echo trials change only row costs. Price the two candidate prefixes once,
 	// but decide between them again on every trial, including the bare one.
 	prefix := canonical.stepPrefix()
 	toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
 	outBudget := OutputBudget(opts.MaxTokens, cand)
 	guard := GuardTokens(cand.Context, m.ProviderPkg, len(canonical.IncludedTools))
-	fullState, compactState := canonical.State, canonical.State
+	prices := candidatePrices{
+		full:    candidatePrefix{system: prefix.full, state: canonical.State, tools: prefix.tools(toolPref, ModeFull)},
+		compact: candidatePrefix{system: prefix.compact, state: canonical.State},
+		pinned:  prefix.pinned, toolPref: toolPref, guard: guard, output: outBudget,
+	}
+	full, compact := &prices.full, &prices.compact
 	if repair.PinGateInState {
 		strictMin := repair.OriginalMinRequiredSeq
 		if strictMin < 0 {
 			strictMin = minRequiredSeq
 		}
 		latestStep := latestAtomicStepSeq(transcript)
-		state := func(mode ProjectionMode) protocol.Message {
+		pin := func(p *candidatePrefix, mode ProjectionMode) {
 			gate := presentFeedback(repair.GateFeedback, effectiveFeedbackVariant(m, opts.Presentation, mode))
-			return protocol.Message{
-				Role:    canonical.State.Role,
-				Origin:  canonical.State.Origin,
-				Content: appendPinnedGateAndRelaxationNotice(canonical.State.Content, repair, strictMin, gate, minRequiredSeq, latestStep),
-			}
+			// A hook may put its entire correction in a fenced diagnostic.
+			// The header and ledger alone cannot replace that correction.
+			p.lostFeedback = strings.TrimSpace(gate) == "" && strings.TrimSpace(repair.GateFeedback) != ""
+			p.state.Content = appendPinnedGateAndRelaxationNotice(canonical.State.Content, repair, strictMin, gate, minRequiredSeq, latestStep)
 		}
-		fullState, compactState = state(ModeFull), state(ModeCompact)
+		pin(full, ModeFull)
+		pin(compact, ModeCompact)
 	}
-	fullStateTokens := window.Estimate(fullState)
-	compactStateTokens := fullStateTokens
-	if repair.PinGateInState && compactState.Content != fullState.Content {
-		compactStateTokens = window.Estimate(compactState)
+	full.stateTokens = window.Estimate(full.state)
+	compact.stateTokens = full.stateTokens
+	if repair.PinGateInState && compact.state.Content != full.state.Content {
+		compact.stateTokens = window.Estimate(compact.state)
 	}
-	prices := candidatePrices{
-		full:    candidatePrefix{prefix.full, fullState, fullStateTokens, prefix.tools(toolPref, ModeFull)},
-		compact: candidatePrefix{prefix.compact, compactState, compactStateTokens, prefix.compactTools(toolPref, compactStateTokens, cand.Context-guard-outBudget)},
-		pinned:  prefix.pinned, toolPref: toolPref, guard: guard, output: outBudget,
-	}
+	compact.tools = prefix.compactTools(toolPref, compact.stateTokens, cand.Context-guard-outBudget)
 	groups, err := window.Groups(transcript)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
@@ -693,7 +739,9 @@ func projectWithEcho(
 				start += len(g)
 			}
 		}
-		return prices.projectRows(r, cand, m, opts, canonical, rows, groups, repair, minRequiredSeq)
+		p, decision, err := prices.projectRows(r, cand, m, opts, canonical, rows, groups, repair, minRequiredSeq)
+		p.tail = tail
+		return p, decision, err
 	}
 	for _, first := range r.boundEchoStarts(transcript) {
 		kept, _ := clearEcho(transcript, func(seq int64) bool {
@@ -724,10 +772,11 @@ func projectWithEcho(
 }
 
 type candidatePrefix struct {
-	system      pricedSystem
-	state       protocol.Message
-	stateTokens int
-	tools       pricedTools
+	system       pricedSystem
+	state        protocol.Message
+	stateTokens  int
+	tools        pricedTools
+	lostFeedback bool
 }
 
 type candidatePrices struct {
@@ -841,6 +890,9 @@ func (prices *candidatePrices) projectRows(
 		effSlack = effSlackCompact
 		usableInput = usableCompact
 		selectedMargin = marginCompact
+	}
+	if sent.lostFeedback {
+		return candidateProjection{}, Decision{}, fmt.Errorf("%w: %s projection omitted the gate correction at seq %d", window.ErrOverflow, mode, repair.BlockSeq)
 	}
 
 	candBudget := window.Budget{Context: cand.Context, Output: outBudget, Margin: selectedMargin}
@@ -1254,14 +1306,18 @@ func (l *Loop) send(
 		}
 		return -1, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: ErrImageUnsupported}
 	}
-	// A committed OriginTurn makes TurnBoundary false on every retry. Its pre-turn group is
-	// still required until this step gets an answer or an external input starts another turn.
+	// Admission consumes the proposed delta/turn, not the preceding exchange.
+	// Keep its floor across attempts until an answer or a new external input.
 	committedProgress := int64(-1)
+	// Only a committed handoff rules out the old block on another candidate.
+	// Reference pressure belongs to the particular envelope being priced.
+	handoffCommitted := canonical.currentOnly
 	foldReprojected := false
 	const maxSameStepNoticeAdvances = 16 // Eight active jobs and eight concurrent children.
 candidateLoop:
 	for i := 0; ; {
 		cand := cands[i]
+		canonical.currentOnly = handoffCommitted
 		m := l.Models[cand.Ref]
 		route := m.WireRouteDigest()
 		tier := session.OptionRefusal{Route: route, Reason: protocol.ReasonServiceTierUnsupported, Value: m.ServiceTier}
@@ -1293,14 +1349,36 @@ candidateLoop:
 		if err := foldAtPressure(); err != nil {
 			return attempt{}, storeExit(err)
 		}
-		due, _ := TurnBoundary(r.turnRows(), cand.Ref)
-		previewTranscript := r.transcript
-		turnProgressSeq := committedProgress
-		if due {
-			previewTranscript, turnProgressSeq = r.cloneForTurnPreview()
+		var turnDec Decision
+		var turnProgressSeq int64
+		planTurn := func() {
+			canonical.turn, turnDec = TurnBoundary(r.turnRows(), cand.Ref)
+			turnProgressSeq = committedProgress
+			if canonical.turn {
+				turnProgressSeq = minPositiveSeq(turnProgressSeq, newestGroupSeq(r.transcript))
+			}
 		}
+		planTurn()
 		minReqSeq := minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
-		proj, prefixDec, err := projectCandidateForSend(r, cand, m, opts, canonical, previewTranscript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+		proj, prefixDec, err := projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+		// A steer queued during AfterModelCall can supersede the rejected
+		// exchange. An overflowing retry never reaches BeforeModelCall, so
+		// give that input a chance before discarding the candidate.
+		if errors.Is(err, window.ErrOverflow) && attempts > 0 && (committedProgress >= 0 || r.pendingTool != 0) {
+			changed, steerErr := l.applySteers(ctx, sessionID, r)
+			if steerErr != nil {
+				return attempt{}, storeExit(steerErr)
+			}
+			if changed {
+				committedProgress = -1
+				g, gerr := r.groups(l.maxContext())
+				if gerr != nil {
+					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: gerr}
+				}
+				groups = len(g)
+				continue candidateLoop
+			}
+		}
 		if errors.Is(err, window.ErrUnpaired) {
 			return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: err}
 		}
@@ -1376,18 +1454,8 @@ candidateLoop:
 				committedProgress = -1
 			}
 			taskStateVersion = r.ts.Version
-			current := taskstate.RenderBlock(goal, r.ts, r.wf)
-			renderedState, err := l.epochInput(ctx, sessionID, goal, r, current)
-			if err != nil {
-				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
-			}
-			if r.epoch != nil && r.epoch.deltaSeq >= 0 {
-				canonical.epochSeq = r.epoch.deltaSeq + 1
-				canonical.receiptNotes = len(r.epoch.own) > 0
-				canonical.current = current
-			}
-			canonical.State = protocol.Message{Role: "user", Content: renderedState.Text}
-			canonical.StateRefs = renderedState.ItemRefs
+			canonical.bindEpoch(r, goal, taskstate.RenderBlock(goal, r.ts, r.wf))
+			canonical.needsImage = r.pendingImage > 0
 			repair, err = r.deriveRepairContext(ctx, l.Store, sessionID)
 			if err != nil {
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
@@ -1398,21 +1466,11 @@ candidateLoop:
 			if err := foldAtPressure(); err != nil {
 				return attempt{}, storeExit(err)
 			}
-		}
-		// Turn rule (§4.7, §4.8): re-check TurnBoundary after BeforeModelCall / applyPendingInputs.
-		// When rebuiltInputs changed State or transcript, dry-run projectCandidate on an in-memory clone BEFORE
-		// writing OriginTurn to SQLite so post-hook overflow neither leaves orphan OriginTurn rows nor wipes r.turn.
-		var turnDec Decision
-		due, turnDec = TurnBoundary(r.turnRows(), cand.Ref)
-		if rebuiltInputs {
-			postPreview := r.transcript
-			turnProgressSeq = committedProgress
-			if due {
-				postPreview, turnProgressSeq = r.cloneForTurnPreview()
-			}
+			// Re-evaluate the turn after applying real inputs, before any durable tail.
+			planTurn()
 			minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
 			var rebuildErr error
-			proj, prefixDec, rebuildErr = projectCandidateForSend(r, cand, m, opts, canonical, postPreview, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+			proj, prefixDec, rebuildErr = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
 			if errors.Is(rebuildErr, window.ErrUnpaired) {
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: rebuildErr}
 			}
@@ -1425,36 +1483,7 @@ candidateLoop:
 				continue
 			}
 		}
-		if due {
-			row := protocol.Message{Role: "user", Origin: protocol.OriginTurn, Content: protocol.TurnContent}
-			seq, _, err := l.Store.AppendMessage(ctx, sessionID, row, nil)
-			if err != nil {
-				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
-			}
-			// A model switch ends Echo, not the sequence of settled tool batches.
-			// Preserve only the state left after applying any real pending inputs.
-			repetition := r.repetition
-			r.appendRow(seq, row)
-			r.repetition = repetition
-			committedProgress = turnProgressSeq
-			groups++
-			*decisions = append(*decisions, turnDec)
-			l.emit("session.message", sessionID, map[string]any{"step": step, "seq": seq, "role": "user", "origin": protocol.OriginTurn})
-			var commitProjErr error
-			proj, prefixDec, commitProjErr = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
-			if errors.Is(commitProjErr, window.ErrUnpaired) {
-				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: commitProjErr}
-			}
-			if commitProjErr != nil {
-				next, cause := handleOverflow(i, cand, commitProjErr)
-				if cause != nil {
-					return attempt{}, cause
-				}
-				i = next
-				continue
-			}
-		}
-		// Retry admission only, never the input boundary, turn write or provider call.
+		// Retry admission only, never the input boundary or provider call.
 		decisionBase := len(*decisions)
 		compactHookFired := false
 		lastAdvanceSeq := int64(0)
@@ -1519,6 +1548,25 @@ candidateLoop:
 				i = next
 				continue candidateLoop
 			}
+			mandatory, err := proj.mandatoryLineage(&opts, &m, taskStateVersion, r.epoch, r.notices)
+			if err != nil {
+				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err}
+			}
+			// Reserve eight slots for notices and observations. Reprice the
+			// physical prefix (including bound echoes) before any budget exit.
+			if r.epoch != nil && !proj.reanchor && (r.epoch.deltaSeq >= 0 || proj.hasDelta()) && len(mandatory.refs) >= session.MaxEnvelopeRefs-8 {
+				canonical.currentOnly, observed = true, false
+				proj, prefixDec, err = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+				if err != nil {
+					next, failure := handleOverflow(i, cand, err)
+					if failure != nil {
+						return attempt{}, failure
+					}
+					i = next
+					continue candidateLoop
+				}
+				continue
+			}
 			dropped := built.Dropped + r.trimmed
 			if (dropped > 0 || proj.maintenance.shakeBefore > 0 || proj.maintenance.localShake > 0) && !compactHookFired {
 				// A requested handoff can have a shake (no cut) as its fallback.
@@ -1532,8 +1580,9 @@ candidateLoop:
 					return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
 				}
 				compactHookFired = true
+				replaced := false
 				if proj.maintenance.source != nil && opts.Summarize != nil {
-					err := l.commitHandoff(ctx, sessionID, r, cand, m, opts, canonical, repair, minReqSeq, turnProgressSeq, &proj, &prefixDec)
+					err := l.commitHandoff(ctx, sessionID, r, cand, m, opts, &canonical, repair, minReqSeq, turnProgressSeq, &proj, &prefixDec)
 					opts.Summarize = nil // at most once across all retries and candidate changes this step
 					if ctx.Err() != nil {
 						cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
@@ -1544,13 +1593,15 @@ candidateLoop:
 					}
 					if taskStateVersion != r.ts.Version {
 						taskStateVersion = r.ts.Version
+						handoffCommitted = canonical.currentOnly
 						groups -= proposed
-						dropped = proposed
-						built = proj.Window
+						dropped, replaced = proposed, true
 					}
 				}
 				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
-				dropped = built.Dropped + r.trimmed
+				if replaced {
+					continue // the committed handoff has a new window, state version and notice set
+				}
 			}
 			if !canonical.omitView {
 				var viewErr error
@@ -1592,16 +1643,19 @@ candidateLoop:
 					continue
 				}
 			}
-			if !omitAdvice && !canonical.omitView && opts.Interactive && r.repetition.shouldAdvise() {
+			if !omitAdvice && !canonical.omitView && !proj.hasDelta() && opts.Interactive && r.repetition.shouldAdvise() {
 				proj.adviseRepetition(r, opts, m)
 			}
 			built.Tokens += proj.view.tokens
+			if canonical.turn {
+				*decisions = append(*decisions, turnDec)
+			}
 			if m.DefaultContext {
 				*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
 			}
 			*decisions = append(*decisions, prefixDec)
 			if dropped > 0 {
-				*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed, built.Costs, built.Held))
+				*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed+len(proj.tail), built.Costs, built.Held))
 			}
 			if proj.FloorRelaxed && proj.FloorRelaxedDecision != nil {
 				*decisions = append(*decisions, *proj.FloorRelaxedDecision)
@@ -1622,8 +1676,7 @@ candidateLoop:
 				Messages: messages, Tools: slices.Clone(proj.Tools), ToolChoice: "auto", Temperature: opts.Temperature,
 				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo, ServiceTier: m.ServiceTier,
 			}
-			req.DisablePromptCache = m.CacheTTL == "off" || (opts.Budget.CostLimitUSD > 0 &&
-				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
+			req.DisablePromptCache = m.disablePromptCache(opts)
 			if !req.DisablePromptCache {
 				req.CacheAffinity = r.affinity
 				req.CacheAffinityOnly = r.refusals[cache]
@@ -1660,8 +1713,22 @@ candidateLoop:
 				return attempt{}, storeExit(proofErr)
 			}
 			proj.attachments = proofs
-			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, r.epoch, &proj, &req, r.notices)
+			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, mandatory, &proj, &req)
 			if cause == nil {
+				if len(proj.tail) != 0 {
+					committedProgress = minPositiveSeq(committedProgress, newestGroupSeq(r.transcript))
+					minReqSeq = minPositiveSeq(minReqSeq, committedProgress)
+				}
+				for _, row := range proj.tail {
+					r.appendRow(row.Seq, row.Message)
+					if row.Message.Origin == protocol.OriginTurn {
+						canonical.turn = false
+						l.emit("session.message", sessionID, map[string]any{"step": step, "seq": row.Seq, "role": "user", "origin": protocol.OriginTurn})
+					} else {
+						canonical.admittedDelta(r, row.Seq)
+					}
+				}
+				groups += len(proj.tail)
 				break
 			}
 
@@ -1672,6 +1739,9 @@ candidateLoop:
 				foldReprojected, observed = true, false
 				if err := l.refreshMarks(ctx, sessionID, opts, r); err != nil {
 					return attempt{}, storeExit(err)
+				}
+				if r.epoch != nil && r.epoch.refresh {
+					canonical.bindEpoch(r, goal, taskstate.RenderBlock(goal, r.ts, r.wf))
 				}
 				*decisions = (*decisions)[:decisionBase]
 				proj, prefixDec, err = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
@@ -1898,6 +1968,7 @@ candidateLoop:
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				currentState:   canonical.current,
+				reanchor:       proj.reanchor && r.epoch != nil,
 				displayThought: stream.displayText(),
 				sentTools:      proj.Tools,
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
@@ -1992,7 +2063,7 @@ candidateLoop:
 			if built.Held != nil && built.Dropped > 0 && (canonical.epochSeq > 0 || r.hasBoundEcho(cand.Ref)) {
 				free := canonical
 				free.relaxed = true
-				if most, _, err := projectCandidate(r, cand, m, opts, free, r.transcript, repair, minReqSeq); err == nil {
+				if most, _, err := projectCandidate(r, cand, m, opts, free, r.transcript, repair, minPositiveSeq(minReqSeq, r.unseenInput())); err == nil {
 					largest = proj.Fixed + (most.Window.Tokens - most.Fixed)
 				}
 			}

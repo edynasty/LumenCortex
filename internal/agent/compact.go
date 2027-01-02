@@ -85,7 +85,7 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 	aperture := workingAperture(state.WorkingTokens, budget.Context, prefix.ProviderPkg, prefix.ToolPresence, cal)
 	if aperture > 0 || method == "estimate" {
 		need := minPositiveSeq(repair.MinRequiredSeq, unreadSeq(rows))
-		unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
+		unseen := r.unseenInput()
 		if method == "estimate" {
 			need = minPositiveSeq(need, unseen)
 		}
@@ -190,8 +190,7 @@ func (r *run) maintenanceFloor(rows []window.Entry, repair repairContext, requir
 		floor = minPositiveSeq(floor, minPositiveSeq(repair.MinRequiredSeq, repair.OriginalMinRequiredSeq))
 	}
 	if r != nil {
-		floor = minPositiveSeq(floor, r.pendingImage-1)
-		floor = minPositiveSeq(floor, r.pendingSteer-1)
+		floor = minPositiveSeq(floor, r.unseenInput())
 		if !repair.Active {
 			// A first rejection will need the first proven or uncertain write
 			// of this turn, even if only reads followed it. Include folded groups.

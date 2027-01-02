@@ -297,8 +297,13 @@ func TestFoldAdmissionIdentityAndDisplayIsolation(t *testing.T) {
 		}
 		p := candidateProjection{Window: w, Mode: ModeFull}
 		req := protocol.ProviderRequest{Messages: w.Messages}
-		_, _, cause := loop.admit(t.Context(), store.state.ID, 1, 0, &Options{}, &Model{Ref: testRef},
-			session.RequestEffort{Source: "default"}, 0, nil, &p, &req, session.NoticeBasis{})
+		m := &Model{Ref: testRef}
+		mandatory, err := p.mandatoryLineage(&Options{}, m, 0, nil, session.NoticeBasis{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, cause := loop.admit(t.Context(), store.state.ID, 1, 0, &Options{}, m,
+			session.RequestEffort{Source: "default"}, mandatory, &p, &req)
 		if cause != nil {
 			t.Fatal(cause)
 		}

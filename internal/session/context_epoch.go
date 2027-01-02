@@ -6,27 +6,110 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// ContextBaseline reuses the pinned Task State version, not a copy of its content.
-func (s *Store) ContextBaseline(ctx context.Context, owner RunOwner) (taskstate.State, error) {
+// ContextEpoch pins the physical Task State block and the inclusive transcript
+// floor of updates to it. Route is the inherited wire-route digest, if any.
+type ContextEpoch struct {
+	State   taskstate.State
+	FromSeq int64
+	Route   string
+}
+
+// Choose the predecessor BEFORE testing eligibility. An unknown or unmeasured
+// main breaks continuity; only a proven pre-send failure can be skipped. An
+// answer below the floor predates a cold Start, even if that Run sent nothing.
+const epochPredecessor = ` LEFT JOIN request_envelopes p ON p.rowid=(
+	SELECT rowid FROM request_envelopes WHERE session_id=s.id AND purpose='main' AND state<>'failed'
+	ORDER BY rowid DESC LIMIT 1)
+	AND p.state='answered' AND p.lineage_complete=1 AND p.answered_seq>=s.context_base_seq `
+
+// A new constraint decision must be authoritative in the head, not a correction
+// of an older Run's decision. Compare only that field, not unrelated Start edits.
+const sameEpochConstraints = `coalesce((SELECT json_extract(json,'$.constraints') FROM task_states
+	WHERE session_id=s.id AND version=s.context_base_version),'[]') =
+	coalesce((SELECT json_extract(json,'$.constraints') FROM task_states
+	WHERE session_id=s.id ORDER BY version DESC LIMIT 1),'[]')`
+
+// contextCacheWarm is a local reuse policy, not evidence of a provider hit.
+func contextCacheWarm(shape PrefixShape, updated, at time.Time) bool {
+	if shape.DisableCache || updated.IsZero() || updated.After(at) {
+		return false
+	}
+	var ttl time.Duration
+	switch shape.CacheTTL {
+	case "", "5m":
+		ttl = 5 * time.Minute
+	case "1h":
+		ttl = time.Hour
+	case "24h":
+		ttl = 24 * time.Hour
+	default:
+		return false
+	}
+	return at.Sub(updated) < ttl
+}
+
+func beginContextEpoch(ctx context.Context, conn *sql.Conn, id string, next int64, inherit bool) error {
+	if inherit {
+		var raw, updated string
+		err := conn.QueryRowContext(ctx, `SELECT p.prefix_evidence_json,p.updated_at FROM sessions s`+epochPredecessor+`
+			WHERE s.id=? AND p.prefix_evidence_json IS NOT NULL AND `+sameEpochConstraints, id).Scan(&raw, &updated)
+		if err == nil {
+			evidence, err := decodePrefixEvidence(raw)
+			if err == nil && contextCacheWarm(evidence.Shape, parseTime(updated), time.Now()) {
+				return nil
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	_, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=coalesce(
+		(SELECT max(version) FROM task_states WHERE session_id=?1),0),context_base_seq=?2 WHERE id=?1`, id, next)
+	return err
+}
+
+// LoadContextEpoch reads the pin and its predecessor in the same owner-checked
+// snapshot. BeginRun decided warmth once; setup latency must not change the
+// route check on the actual candidate or turn a retained pin into a fresh one.
+func (s *Store) LoadContextEpoch(ctx context.Context, owner RunOwner) (ContextEpoch, error) {
 	var version int64
+	var from sql.NullInt64
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT s.context_base_version,t.json FROM sessions s LEFT JOIN task_states t ON t.session_id=s.id AND t.version=s.context_base_version WHERE s.id=? AND s.current_run_id=? AND s.run_epoch=? AND s.status='running'`, owner.SessionID, owner.RunID, owner.Epoch).Scan(&version, &raw)
+	var route string
+	err := s.db.QueryRowContext(ctx, `SELECT s.context_base_version,s.context_base_seq,t.json,
+		coalesce(p.prefix_evidence_json->>'$.shape.route','') FROM sessions s
+		LEFT JOIN task_states t ON t.session_id=s.id AND t.version=s.context_base_version`+epochPredecessor+`
+		AND p.run_id IS NOT s.current_run_id
+		WHERE s.id=? AND s.current_run_id=? AND s.run_epoch=? AND s.status='running'`,
+		owner.SessionID, owner.RunID, owner.Epoch).Scan(&version, &from, &raw, &route)
 	if errors.Is(err, sql.ErrNoRows) {
-		return taskstate.State{}, ErrRunSuperseded
+		return ContextEpoch{}, ErrRunSuperseded
 	}
 	if err != nil {
-		return taskstate.State{}, err
+		return ContextEpoch{}, err
 	}
-	if version > 0 && len(raw) == 0 {
-		return taskstate.State{}, errors.New("missing ContextEpoch baseline")
+	if !from.Valid || version > 0 && len(raw) == 0 {
+		return ContextEpoch{}, errors.New("missing ContextEpoch baseline")
 	}
-	return taskstate.Decode(version, raw)
+	state, err := taskstate.Decode(version, raw)
+	if err != nil {
+		return ContextEpoch{}, err
+	}
+	return ContextEpoch{State: state, FromSeq: from.Int64, Route: route}, nil
+}
+
+// ContextBaseline reuses the pinned Task State version, not a copy of its content.
+func (s *Store) ContextBaseline(ctx context.Context, owner RunOwner) (taskstate.State, error) {
+	epoch, err := s.LoadContextEpoch(ctx, owner)
+	return epoch.State, err
 }
 
 type removedRecoveryTools struct {
@@ -150,11 +233,43 @@ func recoveryNotice(ctx context.Context, conn *sql.Conn, id string, removed remo
 }
 
 const contextDeltaHeader = "[runtime] Task State update for run epoch "
+const contextDeltaFormat = contextDeltaHeader + "%d. This replaces earlier updates to this block. In the original Task State block, after line %d replace %d lines with %d lines:"
+
+// The issuing projection owns the replacement text. Accept only the exact
+// ContextDelta framing, including its distinction between zero and one blank line.
+func validDeltaTail(content string, epoch int64) bool {
+	header, body, ok := strings.Cut(content, "\n")
+	if !ok || epoch <= 0 || !utf8.ValidString(body) {
+		return false
+	}
+	var issued int64
+	var prefix, removed, added int
+	if _, err := fmt.Sscanf(header, contextDeltaFormat, &issued, &prefix, &removed, &added); err != nil ||
+		issued != epoch || prefix < 0 || removed < 0 || added < 0 || header != fmt.Sprintf(contextDeltaFormat, epoch, prefix, removed, added) {
+		return false
+	}
+	return added == 0 && body == "" || added == strings.Count(body, "\n")+1
+}
 
 // IsContextDelta reports whether m is a Task State update row. It restates the thread's governed items
 // (notes), so a reader of another thread gets them from that thread's Task State, never from the row.
 func IsContextDelta(m protocol.Message) bool {
 	return m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, contextDeltaHeader)
+}
+
+// MatchesContextDelta verifies a stored update against the reconstructed block
+// without interpreting its replacement text as instructions. Only the issuing
+// Run number comes from the notice; the entire message must match byte for byte.
+func MatchesContextDelta(m protocol.Message, base, current string) bool {
+	if !IsContextDelta(m) {
+		return false
+	}
+	number, _, ok := strings.Cut(m.Content[len(contextDeltaHeader):], ".")
+	if !ok {
+		return false
+	}
+	epoch, err := strconv.ParseInt(number, 10, 64)
+	return err == nil && epoch >= 0 && ContextDelta(base, current, epoch).Content == m.Content
 }
 
 // RetiredContextDelta replaces the text of a Task State update behind a block that already includes it.
@@ -174,6 +289,6 @@ func ContextDelta(base, current string, epoch int64) protocol.Message {
 		a--
 	}
 	// Joining zero lines and joining a single blank line both yield the empty string.
-	text := fmt.Sprintf(contextDeltaHeader+"%d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with %d lines:\n%s", epoch, prefix, b-prefix, a-prefix, strings.Join(after[prefix:a], "\n"))
+	text := fmt.Sprintf(contextDeltaFormat+"\n%s", epoch, prefix, b-prefix, a-prefix, strings.Join(after[prefix:a], "\n"))
 	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: text}
 }

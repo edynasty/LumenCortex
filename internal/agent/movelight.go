@@ -118,6 +118,11 @@ func (r *run) lightInput(p *candidateProjection, opts Options) (LightInput, [sha
 	in := LightInput{FirstSeq: w.FirstSeq, LastSeq: w.LastSeq, StateVersion: r.ts.Version, RunID: opts.RunID,
 		ShakeBeforeSeq: max(r.ts.ShakeBeforeSeq, p.maintenance.shakeBefore), FoldRevisions: w.FoldRevisions,
 		Shaken: w.Shaken, Withheld: opts.Withheld, StateRefs: p.StateRefs}
+	// MoveLight checks the durable tip before admission. Only wire placement
+	// and the envelope include the staged state update and turn boundary.
+	if len(p.tail) != 0 {
+		in.LastSeq = p.tail[0].Seq - 1
+	}
 	var write int64
 	if f := r.focus; f != nil && f.seq >= w.FirstSeq {
 		if start, end := w.PhysicalRange(w.IndexAfter(f.seq) - 1); start == f.seq && start == end {
