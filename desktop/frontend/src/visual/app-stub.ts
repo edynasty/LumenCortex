@@ -683,6 +683,8 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     },
     WorktreeHandoffPlan: async (id) => handoff(id),
     ApplySessionWorktree: async (id) => ({ plan: handoff(id), action: ok("Fast-forwarded main to 98ab42f"), targetHead: "98ab42f" }),
+    DeliveryAccess: async () => ({ workspaceId: "", commandNamespace: "", version: "1.20", apply: false, pending: false, resolveApply: false, holds: false, resolveHold: false, hub: false, respawn: false, history: false }),
+    PendingWorktreeApply: async () => null,
     VerifyAndApplySessionWorktree: async () => { throw new Error("Visual fixture has no attached delivery checkout"); },
     DispatchHolds: async () => { throw new Error("No attached daemon in visual fixtures"); },
     ResolveDispatchHold: async () => { throw new Error("No attached daemon in visual fixtures"); },

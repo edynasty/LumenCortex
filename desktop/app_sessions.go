@@ -58,6 +58,16 @@ func (a *App) AnswerHarnessPermission(sessionID, runID, permissionID, optionID s
 	return a.backend.AnswerHarnessPermission(ctx, sessionID, runID, permissionID, optionID)
 }
 
+func (a *App) DeliveryAccess(generation uint64) (backend.DeliveryAccess, error) {
+	return a.backend.DeliveryAccess(generation)
+}
+
+func (a *App) PendingWorktreeApply(generation uint64) (*hostapi.WorktreesVerifyApplyView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.PendingWorktreeApply(ctx, generation)
+}
+
 func (a *App) VerifyAndApplySessionWorktree(generation uint64, ref hostapi.RecoveryCommandRef, req backend.WorktreeVerifyApplyRequest) (hostapi.WorktreesVerifyApplyView, error) {
 	ctx, cancel := a.controlContext()
 	defer cancel()

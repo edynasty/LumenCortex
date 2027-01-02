@@ -116,6 +116,7 @@ import type {
   WorkflowSummary,
   WorktreeApplyResult,
   WorktreeVerifyApplyRequest,
+  DeliveryAccess,
   DispatchHoldQuery,
   DispatchHoldResolution,
   HubRespawnDriftedRequest,
@@ -232,6 +233,8 @@ export type AppAPI = {
   WorktreeHandoffPlan(sessionId: string): Promise<WorktreeHandoffPlan>;
   ApplySessionWorktree(sessionId: string): Promise<WorktreeApplyResult>;
   VerifyAndApplySessionWorktree(generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest): Promise<WorktreesVerifyApplyView>;
+  DeliveryAccess(generation: number): Promise<DeliveryAccess>;
+  PendingWorktreeApply(generation: number): Promise<WorktreesVerifyApplyView | null>;
   DispatchHolds(generation: number, req: DispatchHoldQuery): Promise<DispatchHoldPage>;
   ResolveDispatchHold(generation: number, ref: RecoveryCommandRef, req: DispatchHoldResolution): Promise<DispatchHoldReceipt>;
   RespawnDriftedHubTask(generation: number, ref: RecoveryCommandRef, req: HubRespawnDriftedRequest): Promise<HubCommandOutcome>;
@@ -531,6 +534,8 @@ export const bridge = {
   applySessionWorktree: (sessionId: string) => api().ApplySessionWorktree(sessionId),
   verifyAndApplySessionWorktree: (generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest) =>
     api().VerifyAndApplySessionWorktree(generation, ref, req),
+  deliveryAccess: (generation: number) => api().DeliveryAccess(generation),
+  pendingWorktreeApply: (generation: number) => api().PendingWorktreeApply(generation),
   dispatchHolds: (generation: number, req: DispatchHoldQuery) =>
     api().DispatchHolds(generation, req),
   resolveDispatchHold: (generation: number, ref: RecoveryCommandRef, req: DispatchHoldResolution) =>

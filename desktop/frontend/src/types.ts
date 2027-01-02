@@ -294,6 +294,20 @@ export type WorktreeHandoffPlan = {
   blockedReason?: string;
 };
 
+export type DeliveryAccess = {
+  workspaceId: string;
+  commandNamespace: string;
+  version: string;
+  pending: boolean;
+  apply: boolean;
+  resolveApply: boolean;
+  holds: boolean;
+  resolveHold: boolean;
+  hub: boolean;
+  respawn: boolean;
+  history: boolean;
+};
+
 export type WorktreeVerifyApplyRequest = {
   goalId: string;
   deliveryOid: string;
@@ -609,6 +623,7 @@ export type ExecutionTask = {
 
 // Core taskstate.Task: a task the thread proposed or started.
 export type ThreadTask = {
+  workUnitId?: string;
   id: string;
   objective: string;
   objectiveOmitted?: boolean;

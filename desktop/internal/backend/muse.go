@@ -17,6 +17,7 @@ import (
 // Muse never uses a workspace attachment. The bridge accepts only the closed
 // operation table below; it cannot forward arbitrary IPC names or credentials.
 type MuseAccess struct {
+	External   bool                `json:"external,omitempty"`
 	Generation string              `json:"generation"`
 	Namespace  string              `json:"namespace"`
 	ClientID   string              `json:"clientId,omitempty"`
@@ -62,6 +63,8 @@ func museDecode[T any](raw json.RawMessage) (T, error) {
 		fields = []string{"expectedRevision", "expectedFence"}
 	case hostapi.PrepareEnvelopeRequest:
 		fields = []string{"expectedRevision", "spec"}
+	case hostapi.OrderCASV2:
+		fields = []string{"expectedRevision", "expectedDigest"}
 	case hostapi.EnvelopeCAS:
 		fields = []string{"expectedRevision", "expectedDigest", "external"}
 	case hostapi.GoalBudgetUpdateRequestV2:
@@ -109,13 +112,20 @@ func museWrite[P, R any](method string, call func(*hostclient.Client, context.Co
 }
 
 var museOperations = map[string]museOperation{
-	"GoalBudgetUpdateV2":  museWrite(hostapi.MethodGoalBudgetUpdateV2, (*hostclient.Client).GoalBudgetUpdateV2),
-	"DelegationPrepare":   museWrite(hostapi.MethodDelegationPrepare, (*hostclient.Client).DelegationPrepare),
-	"DelegationAuthorize": museWrite(hostapi.MethodDelegationAuthorize, (*hostclient.Client).DelegationAuthorize),
-	"DelegationRevoke":    museWrite(hostapi.MethodDelegationRevoke, (*hostclient.Client).DelegationRevoke),
-	"DelegationList":      museRead(hostapi.MethodDelegationList, (*hostclient.Client).DelegationList),
-	"GoalGetV2":           museRead(hostapi.MethodGoalGetV2, (*hostclient.Client).GoalGetV2),
-	"GoalBudgetGetV2":     museRead(hostapi.MethodGoalBudgetGetV2, (*hostclient.Client).GoalBudgetGetV2),
+	"GoalCreateV2":           museWrite(hostapi.MethodGoalCreateV2, (*hostclient.Client).GoalCreateV2),
+	"DispatchPrepareOrderV2": museWrite(hostapi.MethodDispatchPrepareOrderV2, (*hostclient.Client).DispatchPrepareOrderV2),
+	"DispatchWorkOrderV2":    museRead(hostapi.MethodDispatchWorkOrderV2, (*hostclient.Client).DispatchWorkOrderV2),
+	"DispatchAuthorizeV2":    museWrite(hostapi.MethodDispatchAuthorizeV2, (*hostclient.Client).DispatchAuthorizeV2),
+	"DispatchRevokeV2":       museWrite(hostapi.MethodDispatchRevokeV2, (*hostclient.Client).DispatchRevokeV2),
+	"DispatchStartV2":        museWrite(hostapi.MethodDispatchStartV2, (*hostclient.Client).DispatchStartV2),
+	"DispatchEvidenceV2":     museRead(hostapi.MethodDispatchEvidenceV2, (*hostclient.Client).DispatchEvidenceV2),
+	"GoalBudgetUpdateV2":     museWrite(hostapi.MethodGoalBudgetUpdateV2, (*hostclient.Client).GoalBudgetUpdateV2),
+	"DelegationPrepare":      museWrite(hostapi.MethodDelegationPrepare, (*hostclient.Client).DelegationPrepare),
+	"DelegationAuthorize":    museWrite(hostapi.MethodDelegationAuthorize, (*hostclient.Client).DelegationAuthorize),
+	"DelegationRevoke":       museWrite(hostapi.MethodDelegationRevoke, (*hostclient.Client).DelegationRevoke),
+	"DelegationList":         museRead(hostapi.MethodDelegationList, (*hostclient.Client).DelegationList),
+	"GoalGetV2":              museRead(hostapi.MethodGoalGetV2, (*hostclient.Client).GoalGetV2),
+	"GoalBudgetGetV2":        museRead(hostapi.MethodGoalBudgetGetV2, (*hostclient.Client).GoalBudgetGetV2),
 
 	"BotSoulGet":                 museRead(hostapi.MethodBotSoulGet, (*hostclient.Client).BotSoulGet),
 	"BotSoulUpdate":              museWrite(hostapi.MethodBotSoulUpdate, (*hostclient.Client).BotSoulUpdate),
@@ -271,7 +281,7 @@ func museMissing(c *hostclient.Client, op museOperation) []string {
 		caps = append(caps, hostapi.CapBotMemoryRead)
 	case hostapi.MethodGoalCreate:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead)
-	case hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2:
+	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2:
 		caps = append(caps, hostapi.CapGoalAuthorize)
 	case hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead, hostapi.CapGoalManage, hostapi.CapGoalAuthorize)
@@ -321,6 +331,14 @@ func (r *Runtime) MuseAccess(ctx context.Context) (MuseAccess, error) {
 	c, a, err := r.daemon.museConnection(ctx)
 	if err != nil {
 		return MuseAccess{}, errors.New(string(hostapi.CodeOf(err)))
+	}
+	a.External = true
+	for _, cap := range []string{hostapi.CapDispatchExternal, hostapi.CapExternalHarness, hostapi.CapDaemonDetach} {
+		grant := c.Capability(cap)
+		if !grant.Available || !grant.Permitted || !grant.Supported {
+			a.External = false
+			break
+		}
 	}
 	a.Missing = make(map[string][]string)
 	for name, op := range museOperations {
