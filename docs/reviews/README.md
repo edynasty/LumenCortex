@@ -12,6 +12,8 @@ This directory holds standalone Markdown reports produced for formal independent
 
 | Report | Scope | Date |
 |---|---|---|
+| [`desktop/2027-01-02-0930-astra-independent-review.md`](desktop/2027-01-02-0930-astra-independent-review.md) | Desktop D08 Muse same-ID inspection independent incremental review | 2027-01-02 |
+| [`desktop/desktop-astra-20270102-0930.md`](desktop/desktop-astra-20270102-0930.md) | Desktop D08 Muse same-ID inspection author audit & repair record | 2027-01-02 |
 | [`core/2026-12-31-host120-muse-p0-carbon-review.md`](core/2026-12-31-host120-muse-p0-carbon-review.md) | Host API 1.20 & Muse P0 Carbon review | 2026-12-31 |
 | [`core/2026-12-30-slice14-acp-carbon-review.md`](core/2026-12-30-slice14-acp-carbon-review.md) | Slice 14 ACP Carbon review | 2026-12-30 |
 | [`benchmarks/core-2.0-tb2-w13-20261222.md`](benchmarks/core-2.0-tb2-w13-20261222.md) | Core 2.0 Terminal-Bench 2.0 W13 benchmark review | 2026-12-22 |
