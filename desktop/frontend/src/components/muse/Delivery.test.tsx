@@ -6,7 +6,7 @@ import type { WorktreesVerifyApplyView } from "../../types";
 import { deliveryFixture } from "../../visual/delivery-fixture";
 import { MuseView } from "./MuseView";
 import { museCopy as t } from "./copy";
-import { d } from "./delivery-copy";
+import { d, deliveryState } from "./delivery-copy";
 
 const base = "a".repeat(40),
   dest = "c".repeat(40),
@@ -332,4 +332,36 @@ it("withholds later commands from a 1.21 reader while retaining order replay", a
   expect(screen.queryByText(d.env)).toBeNull();
   expect(screen.queryByText(d.select)).toBeNull();
   expect(call.mock.calls.some(([q]) => q.operation === "DispatchMerges")).toBe(false);
+});
+
+it("labels terminal publication states superseded_base and conflict without offering publication actions", async () => {
+  expect(deliveryState("superseded_base")).toBe("引用已前移");
+  expect(deliveryState("conflict")).toBe("合流冲突");
+  const terminal = (state: "superseded_base" | "conflict", mergeId: string) => ({
+    ...identity,
+    dispatchId: "dispatch-review",
+    mergeId,
+    sourceCommit: "b".repeat(40),
+    expectedOldOid: base,
+    targetRef: "refs/lcx/delivery/release-check",
+    state,
+    revision: 9,
+    fence: 2,
+    expiryMs: 0,
+    verifyMs: 0,
+  });
+  mount({
+    handle: (q) =>
+      q.operation === "DispatchMerges"
+        ? { data: { items: [terminal("superseded_base", "merge-superseded"), terminal("conflict", "merge-conflict")] } }
+        : undefined,
+  });
+  await ledger();
+  expect((await screen.findAllByText("引用已前移")).length).toBe(2);
+  expect(screen.queryByRole("button", { name: d.publish })).toBeNull();
+  expect(screen.queryByRole("button", { name: d.cancelPublish })).toBeNull();
+  await click(/合流冲突/);
+  expect((await screen.findAllByText("合流冲突")).length).toBe(2);
+  expect(screen.queryByRole("button", { name: d.publish })).toBeNull();
+  expect(screen.queryByRole("button", { name: d.cancelPublish })).toBeNull();
 });
